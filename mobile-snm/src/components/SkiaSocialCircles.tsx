@@ -7,71 +7,89 @@ import {
   DashPathEffect,
   vec,
 } from '@shopify/react-native-skia';
-import { Profile } from '../types/map';
-import { ComputedCircle } from '../services/circleEngine';
+import { ComputedCircle, LaserTether } from '../services/circleEngine';
 
 interface SkiaSocialCirclesProps {
   computedCircles: ComputedCircle[];
-  profileMap: Record<string, Profile>;
-  userCircleColors: Record<string, string[]>;
+  laserTethers: LaserTether[];
   isMacroView: boolean;
+  hasSpotlight: boolean;
+  highlightedCircleIds: Set<string>;
+  highlightedUserIds: Set<string>;
 }
 
 export default function SkiaSocialCircles({
   computedCircles,
-  profileMap,
-  userCircleColors,
+  laserTethers,
   isMacroView,
+  hasSpotlight,
+  highlightedCircleIds,
+  highlightedUserIds,
 }: SkiaSocialCirclesProps) {
   return (
     <Group>
-      {/* 1. Multi-Circle Member Gravity Tethers */}
+      {/* 1. Laser Tether Beams connecting Bridge Nodes to Circle Perimeters */}
       {!isMacroView &&
-        computedCircles.map((circle) =>
-          circle.memberIds.map((uid) => {
-            const user = profileMap[uid];
-            const userColors = userCircleColors[uid] || [];
-            if (!user || userColors.length < 2) return null;
-            return (
-              <Line
-                key={`grav_${circle.id}_${uid}`}
-                p1={vec(user.x, user.y)}
-                p2={vec(circle.center_x, circle.center_y)}
-                color={circle.color}
-                strokeWidth={1}
-                opacity={0.28}
-              />
-            );
-          })
-        )}
+        laserTethers.map((tether) => {
+          const isHighlighted =
+            !hasSpotlight ||
+            (highlightedCircleIds.has(tether.circleId) &&
+              highlightedUserIds.has(tether.userId));
+          const beamOpacity = hasSpotlight ? (isHighlighted ? 0.95 : 0.08) : 0.78;
 
-      {/* 2. Dynamic Social Circle Rings (Solid = Strong, Dotted = Weak, Concentric = Overlapping) */}
+          return (
+            <Group key={tether.id} opacity={beamOpacity}>
+              <Line
+                p1={vec(tether.fromX, tether.fromY)}
+                p2={vec(tether.toX, tether.toY)}
+                color={tether.color}
+                strokeWidth={5}
+                opacity={0.4}
+              >
+                <BlurMask blur={6} style="normal" />
+              </Line>
+
+              <Line
+                p1={vec(tether.fromX, tether.fromY)}
+                p2={vec(tether.toX, tether.toY)}
+                color={tether.color}
+                strokeWidth={2}
+              >
+                <DashPathEffect intervals={[6, 4]} />
+              </Line>
+
+              <Circle cx={tether.toX} cy={tether.toY} r={4} color={tether.color} />
+            </Group>
+          );
+        })}
+
+      {/* 2. Compact Social Circle Territory Rings (with Spotlight Dimming) */}
       {computedCircles.map((circle) => {
         const dashPhase = Math.imul(circle.overlapIndex, 6);
+        const isHighlighted = !hasSpotlight || highlightedCircleIds.has(circle.id);
+        const groupOpacity = hasSpotlight ? (isHighlighted ? 1.0 : 0.14) : 1.0;
 
         return (
-          <Group key={circle.id}>
-            {/* Outer Ambient Neon Glow */}
+          <Group key={circle.id} opacity={groupOpacity}>
             <Circle
               cx={circle.center_x}
               cy={circle.center_y}
               r={circle.radius}
               color={circle.color}
               style="stroke"
-              strokeWidth={6}
-              opacity={0.32}
+              strokeWidth={isHighlighted && hasSpotlight ? 8 : 6}
+              opacity={isHighlighted && hasSpotlight ? 0.55 : 0.32}
             >
               <BlurMask blur={12} style="normal" />
             </Circle>
 
-            {/* Primary Ring Stroke */}
             <Circle
               cx={circle.center_x}
               cy={circle.center_y}
               r={circle.radius}
               color={circle.color}
               style="stroke"
-              strokeWidth={2.5}
+              strokeWidth={isHighlighted && hasSpotlight ? 3 : 2.5}
               opacity={0.95}
             >
               {!circle.isStrong && (
@@ -79,7 +97,6 @@ export default function SkiaSocialCircles({
               )}
             </Circle>
 
-            {/* Macro View Cluster Core */}
             {isMacroView && (
               <Group>
                 <Circle

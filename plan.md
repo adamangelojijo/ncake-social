@@ -47,6 +47,10 @@ also it still seems like nodes that are not in a circle are still being caught i
 
 # SC fix 3
 lets do a combination of a few of the ideas, let the base map just be a node map with no circles and let it be similar to the obsidian node map so that real life friend groups who are mutually more tight knit (using connections) are clustered together, now let there be an option to switch map view to a social circle map where its basically idea 1 and idea 3, grey everything not connected out. make this as modular as possible
+
+# issue
+a lot of people will be in multiple circles, not just one. how do we tackle this issue? will this mean there will be no node in their respective social circles
+
 # Profile & Circle management
 have the option to add a status thatll pop up above the node like a small thinking bubble whenever you zoom into the node or tap the node
 Let the admin of a circle edit it, like a group bio and profile picture (add placeholders for now)

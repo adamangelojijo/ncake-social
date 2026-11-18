@@ -6,7 +6,9 @@ interface TopHudProps {
   nodeCount: number;
   circleCount: number;
   isMacroView: boolean;
+  mapMode: 'network' | 'circles';
   myProfile?: Profile;
+  onToggleMapMode: (mode: 'network' | 'circles') => void;
   onOpenMyProfile: () => void;
   onOpenCirclesOverview: () => void;
   onOpenConnections: () => void;
@@ -17,7 +19,9 @@ export default function TopHud({
   nodeCount,
   circleCount,
   isMacroView,
+  mapMode,
   myProfile,
+  onToggleMapMode,
   onOpenMyProfile,
   onOpenCirclesOverview,
   onOpenConnections,
@@ -25,7 +29,7 @@ export default function TopHud({
 }: TopHudProps) {
   return (
     <View style={styles.topContainer} pointerEvents="box-none">
-      {/* Row 1: Debug Stats + Profile & Recenter */}
+      {/* Row 1: Stats + Profile & Recenter */}
       <View style={styles.topRow} pointerEvents="box-none">
         <View style={styles.debugBox} pointerEvents="none">
           <Text style={styles.debugText}>
@@ -54,14 +58,51 @@ export default function TopHud({
         </View>
       </View>
 
-      {/* Row 2: Dedicated Navigation Pills for Circles Overview & Connections DM Page */}
+      {/* Row 2: Map Mode Switcher (Node Network Map vs. Social Circle Map) */}
+      <View style={styles.modeToggleContainer} pointerEvents="box-none">
+        <TouchableOpacity
+          style={[
+            styles.modeSegment,
+            mapMode === 'network' && styles.modeSegmentActiveNetwork,
+          ]}
+          onPress={() => onToggleMapMode('network')}
+        >
+          <Text
+            style={[
+              styles.modeSegmentText,
+              mapMode === 'network' && styles.modeSegmentTextActive,
+            ]}
+          >
+            ⬡ Node Network Map
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[
+            styles.modeSegment,
+            mapMode === 'circles' && styles.modeSegmentActiveCircles,
+          ]}
+          onPress={() => onToggleMapMode('circles')}
+        >
+          <Text
+            style={[
+              styles.modeSegmentText,
+              mapMode === 'circles' && styles.modeSegmentTextActive,
+            ]}
+          >
+            ◎ Social Circle Map
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Row 3: Dedicated Directory Pages */}
       <View style={styles.navRow} pointerEvents="box-none">
         <TouchableOpacity style={styles.navPillCircles} onPress={onOpenCirclesOverview}>
-          <Text style={styles.navPillCirclesText}>◎ Social Circles</Text>
+          <Text style={styles.navPillCirclesText}>Circles List & Chat</Text>
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.navPillConnections} onPress={onOpenConnections}>
-          <Text style={styles.navPillConnectionsText}>⇄ Connections & DMs</Text>
+          <Text style={styles.navPillConnectionsText}>Connections & DMs</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -139,6 +180,34 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
+  modeToggleContainer: {
+    flexDirection: 'row',
+    backgroundColor: 'rgba(15, 23, 42, 0.95)',
+    borderRadius: 10,
+    padding: 3,
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  modeSegment: {
+    flex: 1,
+    paddingVertical: 8,
+    alignItems: 'center',
+    borderRadius: 8,
+  },
+  modeSegmentActiveNetwork: {
+    backgroundColor: '#38bdf8',
+  },
+  modeSegmentActiveCircles: {
+    backgroundColor: '#a855f7',
+  },
+  modeSegmentText: {
+    color: '#94a3b8',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  modeSegmentTextActive: {
+    color: '#090d16',
+  },
   navRow: {
     flexDirection: 'row',
     gap: 8,
@@ -153,7 +222,7 @@ const styles = StyleSheet.create({
   },
   navPillCirclesText: {
     color: '#34d399',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '800',
   },
   navPillConnections: {
@@ -166,7 +235,7 @@ const styles = StyleSheet.create({
   },
   navPillConnectionsText: {
     color: '#38bdf8',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '800',
   },
 });

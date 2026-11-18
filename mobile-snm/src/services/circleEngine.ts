@@ -7,7 +7,6 @@ import {
   checkIsStrongCircle,
 } from '../types/map';
 
-// Paste-safe arithmetic helpers
 const sub = (a: number, b: number) => a + -b;
 const mul = (a: number, b: number) => a / (1 / b);
 
@@ -22,17 +21,29 @@ export interface ComputedCircle extends CircleData {
   overlapIndex: number;
 }
 
+export interface LaserTether {
+  id: string;
+  userId: string;
+  circleId: string;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  color: string;
+}
+
 export interface GraphLayoutResult {
   computedProfiles: Profile[];
   computedCircles: ComputedCircle[];
+  laserTethers: LaserTether[];
   userCircleColors: Record<string, string[]>;
 }
 
 /**
- * Deterministic Venn-Diagram Graph Layout Engine with Wider Spacing & Non-Member Exclusion:
- * 1. Spreads circle anchors at 230px and fans out peers at 64px/42px so nodes are never cramped.
- * 2. Wraps every circle around 100% of its members to preserve Venn-diagram intersections.
- * 3. Pushes any non-member node outside of circles they do not belong to.
+ * Social Circle Layout Engine:
+ * - Keeps every Social Circle compact around its local cluster (zero bloated rings, zero trapped non-members).
+ * - Places multi-circle bridge nodes at the midpoint of their circles and generates glowing Laser Tethers
+ *   from the bridge node to the perimeter of each circle they belong to.
  */
 export function computeGraphLayout(
   circles: CircleData[],
@@ -42,7 +53,6 @@ export function computeGraphLayout(
 ): GraphLayoutResult {
   const profileIds = new Set(profiles.map((p) => p.id));
 
-  // 1. Filter to circles that have >= 1 valid member
   const validCircles: { circle: CircleData; memberIds: string[] }[] = [];
   circles.forEach((c) => {
     const mIds = circleMembers
@@ -60,8 +70,7 @@ export function computeGraphLayout(
   const soloCircles = validCircles.filter((vc) => vc.memberIds.length === 1);
 
   const circleAnchors: Record<string, { x: number; y: number; color: string }> = {};
-  // Expanded territory orbit (230px) so nodes have generous breathing room while still overlapping in the center
-  const TERRITORY_ORBIT_RADIUS = 230;
+  const TERRITORY_ORBIT_RADIUS = 225;
 
   multiCircles.forEach((vc, idx) => {
     const angle =
@@ -103,34 +112,30 @@ export function computeGraphLayout(
     signaturePeers[sig].sort();
   });
 
-  // 2. Compute initial spacious coordinates for all user nodes
+  // 1. Compute spacious coordinates for all nodes
   const computedProfiles: Profile[] = profiles.map((profile) => {
     const cIds = (userMultiCircleIds[profile.id] || []).slice().sort();
 
-    // Unassigned nodes (in 0 multi-member circles): place far outside active circles at (340, 340)
     if (cIds.length === 0) {
       const peers = signaturePeers['__UNASSIGNED__'] || [profile.id];
       const peerIdx = peers.indexOf(profile.id);
       const angle = mul(peerIdx, (2 * Math.PI) / Math.max(1, peers.length));
-      const spread = peers.length === 1 ? 0 : 58;
+      const spread = peers.length === 1 ? 0 : 48;
       return {
         ...profile,
-        x: Math.round(340 + mul(Math.cos(angle), spread)),
-        y: Math.round(340 + mul(Math.sin(angle), spread)),
+        x: Math.round(320 + mul(Math.cos(angle), spread)),
+        y: Math.round(320 + mul(Math.sin(angle), spread)),
       };
     }
 
-    // Single-circle members: push slightly outward (1.12x) along their circle's radial vector
-    // so they never get swallowed by neighboring overlapping circles
     let sumX = 0;
     let sumY = 0;
     cIds.forEach((cid) => {
       sumX += circleAnchors[cid].x;
       sumY += circleAnchors[cid].y;
     });
-    const radialBoost = cIds.length === 1 ? 1.12 : 1.0;
-    const avgX = mul(sumX / cIds.length, radialBoost);
-    const avgY = mul(sumY / cIds.length, radialBoost);
+    const avgX = sumX / cIds.length;
+    const avgY = sumY / cIds.length;
 
     const sig = cIds.join('|');
     const peers = signaturePeers[sig] || [profile.id];
@@ -144,9 +149,8 @@ export function computeGraphLayout(
       };
     }
 
-    // Spacious peer fan-out: 64px for single-circle groups, 42px for shared bridge nodes
     const angle = mul(peerIdx, (2 * Math.PI) / peers.length);
-    const spreadRadius = cIds.length === 1 ? 64 : 42;
+    const spreadRadius = cIds.length === 1 ? 46 : 34;
     return {
       ...profile,
       x: Math.round(avgX + mul(Math.cos(angle), spreadRadius)),
@@ -169,35 +173,31 @@ export function computeGraphLayout(
     };
   });
 
-  // 3. Build ComputedCircle rings enclosing ALL members of each circle
+  // 2. Build Compact Territory Rings around each circle's local cluster
   const preliminaryCircles: ComputedCircle[] = validCircles.map((vc) => {
     const anchor = circleAnchors[vc.circle.id];
     const members = vc.memberIds.map((id) => computedProfileMap[id]).filter(Boolean);
 
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
+    const localMembers = members.filter(
+      (m) => (userMultiCircleIds[m.id]?.length || 0) <= 1
+    );
+    const coreMembers = localMembers.length > 0 ? localMembers : members;
 
-    members.forEach((m) => {
-      if (m.x < minX) minX = m.x;
-      if (m.x > maxX) maxX = m.x;
-      if (m.y < minY) minY = m.y;
-      if (m.y > maxY) maxY = m.y;
-    });
-
-    const cx = (minX + maxX) / 2;
-    const cy = (minY + maxY) / 2;
+    const cx =
+      coreMembers.reduce((sum, m) => sum + m.x, 0) / Math.max(1, coreMembers.length);
+    const cy =
+      coreMembers.reduce((sum, m) => sum + m.y, 0) / Math.max(1, coreMembers.length);
 
     let maxDist = 0;
-    members.forEach((m) => {
+    coreMembers.forEach((m) => {
       const dx = sub(m.x, cx);
       const dy = sub(m.y, cy);
       const d = Math.sqrt(mul(dx, dx) + mul(dy, dy));
       if (d > maxDist) maxDist = d;
     });
 
-    const baseRadius = vc.memberIds.length === 1 ? 46 : Math.max(76, maxDist + 36);
+    const baseRadius =
+      vc.memberIds.length === 1 ? 44 : Math.min(105, Math.max(72, maxDist + 32));
     const isStrong = checkIsStrongCircle(vc.circle.id, circleMembers, connections);
 
     return {
@@ -213,46 +213,50 @@ export function computeGraphLayout(
     };
   });
 
-  // Stagger concentric circles with identical centers
   for (let i = 0; i < preliminaryCircles.length; i++) {
     let overlapCount = 0;
     for (let j = 0; j < i; j++) {
       const dx = sub(preliminaryCircles[i].center_x, preliminaryCircles[j].center_x);
       const dy = sub(preliminaryCircles[i].center_y, preliminaryCircles[j].center_y);
       const dist = Math.sqrt(mul(dx, dx) + mul(dy, dy));
-      if (dist < 20) {
-        overlapCount++;
-      }
+      if (dist < 20) overlapCount++;
     }
     preliminaryCircles[i].overlapIndex = overlapCount;
     preliminaryCircles[i].radius =
-      preliminaryCircles[i].radius + Math.imul(overlapCount, 14);
+      preliminaryCircles[i].radius + Math.imul(overlapCount, 12);
   }
 
-  // 4. NON-MEMBER EXCLUSION PASS:
-  // Ensure no node is ever accidentally caught inside a circle it does NOT belong to!
-  for (let pass = 0; pass < 3; pass++) {
-    computedProfiles.forEach((p) => {
-      preliminaryCircles.forEach((c) => {
-        if (c.memberIds.includes(p.id)) return; // Member belongs inside this circle
+  // 3. Generate Laser Tether Beams from Multi-Circle Bridge Nodes to Circle Perimeters
+  const laserTethers: LaserTether[] = [];
+  preliminaryCircles.forEach((circle) => {
+    circle.memberIds.forEach((uid) => {
+      const user = computedProfileMap[uid];
+      if (!user) return;
 
-        const dx = sub(p.x, c.center_x);
-        const dy = sub(p.y, c.center_y);
-        const dist = Math.sqrt(mul(dx, dx) + mul(dy, dy));
-        const minSafeOutsideDist = c.radius + 32;
+      const dx = sub(circle.center_x, user.x);
+      const dy = sub(circle.center_y, user.y);
+      const distToCenter = Math.sqrt(mul(dx, dx) + mul(dy, dy));
 
-        if (dist < minSafeOutsideDist) {
-          const safeDist = Math.max(1, dist);
-          const ux = dx / safeDist;
-          const uy = dy / safeDist;
-          p.x = Math.round(c.center_x + mul(ux, minSafeOutsideDist));
-          p.y = Math.round(c.center_y + mul(uy, minSafeOutsideDist));
-        }
-      });
+      if (distToCenter > circle.radius + 6) {
+        const ux = dx / distToCenter;
+        const uy = dy / distToCenter;
+        const perimeterX = sub(circle.center_x, mul(ux, circle.radius));
+        const perimeterY = sub(circle.center_y, mul(uy, circle.radius));
+
+        laserTethers.push({
+          id: `laser_${circle.id}_${uid}`,
+          userId: uid,
+          circleId: circle.id,
+          fromX: user.x,
+          fromY: user.y,
+          toX: perimeterX,
+          toY: perimeterY,
+          color: circle.color,
+        });
+      }
     });
-  }
+  });
 
-  // 5. Map each user ID to the neon colors of all circles they belong to
   const userCircleColors: Record<string, string[]> = {};
   preliminaryCircles.forEach((c) => {
     c.memberIds.forEach((uid) => {
@@ -266,7 +270,65 @@ export function computeGraphLayout(
   return {
     computedProfiles,
     computedCircles: preliminaryCircles,
+    laserTethers,
     userCircleColors,
+  };
+}
+
+/**
+ * Spotlight Engine:
+ * Computes which User IDs and Circle IDs are highlighted at 100% brightness
+ * when a user taps a node or a circle. Everything else dims to 15% opacity.
+ */
+export function computeSpotlightState(
+  activeEntity: { type: 'profile' | 'circle'; data: any } | null,
+  mapMode: 'network' | 'circles',
+  computedCircles: ComputedCircle[],
+  connections: Connection[]
+): {
+  hasSpotlight: boolean;
+  highlightedUserIds: Set<string>;
+  highlightedCircleIds: Set<string>;
+} {
+  const highlightedUserIds = new Set<string>();
+  const highlightedCircleIds = new Set<string>();
+
+  if (!activeEntity) {
+    return { hasSpotlight: false, highlightedUserIds, highlightedCircleIds };
+  }
+
+  const acceptedConns = connections.filter((c) => c.status !== 'pending');
+
+  if (activeEntity.type === 'profile') {
+    const uid = activeEntity.data.id;
+    highlightedUserIds.add(uid);
+
+    acceptedConns.forEach((c) => {
+      if (c.user_id_1 === uid) highlightedUserIds.add(c.user_id_2);
+      if (c.user_id_2 === uid) highlightedUserIds.add(c.user_id_1);
+    });
+
+    if (mapMode === 'circles') {
+      computedCircles.forEach((c) => {
+        if (c.memberIds.includes(uid)) {
+          highlightedCircleIds.add(c.id);
+          c.memberIds.forEach((mId) => highlightedUserIds.add(mId));
+        }
+      });
+    }
+  } else if (activeEntity.type === 'circle') {
+    const cid = activeEntity.data.id;
+    highlightedCircleIds.add(cid);
+    const targetCircle = computedCircles.find((c) => c.id === cid);
+    if (targetCircle) {
+      targetCircle.memberIds.forEach((mId) => highlightedUserIds.add(mId));
+    }
+  }
+
+  return {
+    hasSpotlight: true,
+    highlightedUserIds,
+    highlightedCircleIds,
   };
 }
 

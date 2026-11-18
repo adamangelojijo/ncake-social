@@ -35,8 +35,10 @@ import AuthScreen from './src/screens/AuthScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 import CirclesOverviewScreen from './src/screens/CirclesOverviewScreen';
 import ConnectionsScreen from './src/screens/ConnectionsScreen';
+import { computeNetworkGraphLayout } from './src/services/networkLayoutEngine';
 import {
   computeGraphLayout,
+  computeSpotlightState,
   findTappedCircle,
   ComputedCircle,
 } from './src/services/circleEngine';
@@ -91,6 +93,9 @@ const mul = (a: number, b: number) => {
 
 export default function SocialMapView() {
   const [currentUser, setCurrentUser] = useState<Profile | null>(null);
+  // Base map defaults to 'network' (Node Network Map) and can toggle to 'circles' (Social Circle Map)
+  const [mapMode, setMapMode] = useState<'network' | 'circles'>('network');
+
   const [isProfilePageOpen, setIsProfilePageOpen] = useState(false);
   const [isCirclesOverviewOpen, setIsCirclesOverviewOpen] = useState(false);
   const [selectedOverviewCircle, setSelectedOverviewCircle] = useState<ComputedCircle | null>(null);
@@ -124,29 +129,52 @@ export default function SocialMapView() {
     { scale: scale.value },
   ]);
 
-  const { computedProfiles, computedCircles, userCircleColors } = useMemo(
+  // 1. Social Circle Mode Layout (Compact Territories + Laser Tethers + Spotlight)
+  const circleLayout = useMemo(
     () => computeGraphLayout(circles, circleMembers, profiles, connections),
     [circles, circleMembers, profiles, connections]
   );
 
+  // 2. Force-Directed Node Network Layout (Base Map)
+  const networkProfiles = useMemo(
+    () => computeNetworkGraphLayout(profiles, connections),
+    [profiles, connections]
+  );
+
+  // Active profiles depend on which map mode is currently selected
+  const activeProfiles = mapMode === 'network' ? networkProfiles : circleLayout.computedProfiles;
+  const computedCircles = circleLayout.computedCircles;
+  const laserTethers = circleLayout.laserTethers;
+
+  // 3. Spotlight Dimming State (greys out everything not connected to the tapped entity)
+  const { hasSpotlight, highlightedUserIds, highlightedCircleIds } = useMemo(
+    () => computeSpotlightState(activeEntity, mapMode, computedCircles, connections),
+    [activeEntity, mapMode, computedCircles, connections]
+  );
+
   const profileMap = useMemo(() => {
     const map: Record<string, Profile> = {};
-    computedProfiles.forEach((p) => {
+    activeProfiles.forEach((p) => {
       map[p.id] = p;
     });
     return map;
-  }, [computedProfiles]);
+  }, [activeProfiles]);
 
   const profilesRef = useRef<Profile[]>([]);
   const computedCirclesRef = useRef<ComputedCircle[]>([]);
+  const mapModeRef = useRef<'network' | 'circles'>('network');
 
   useEffect(() => {
-    profilesRef.current = computedProfiles;
-  }, [computedProfiles]);
+    profilesRef.current = activeProfiles;
+  }, [activeProfiles]);
 
   useEffect(() => {
     computedCirclesRef.current = computedCircles;
   }, [computedCircles]);
+
+  useEffect(() => {
+    mapModeRef.current = mapMode;
+  }, [mapMode]);
 
   useAnimatedReaction(
     () => scale.value < 0.65,
@@ -241,6 +269,11 @@ export default function SocialMapView() {
     setIsModalVisible(true);
   };
 
+  const closeSheetAndClearSpotlight = () => {
+    setIsModalVisible(false);
+    setActiveEntity(null);
+  };
+
   const handleSaveProfile = async (updates: {
     username: string;
     bio: string;
@@ -275,15 +308,22 @@ export default function SocialMapView() {
       }
     }
 
-    const tappedCircle = findTappedCircle(
-      worldX,
-      worldY,
-      computedCirclesRef.current,
-      currentScale < 0.65
-    );
-    if (tappedCircle) {
-      openSheet({ type: 'circle', data: tappedCircle });
+    // Only check circle rings if we are in Social Circle Map mode
+    if (mapModeRef.current === 'circles') {
+      const tappedCircle = findTappedCircle(
+        worldX,
+        worldY,
+        computedCirclesRef.current,
+        currentScale < 0.65
+      );
+      if (tappedCircle) {
+        openSheet({ type: 'circle', data: tappedCircle });
+        return;
+      }
     }
+
+    // Tapping empty space clears the Spotlight
+    setActiveEntity(null);
   };
 
   const panGesture = Gesture.Pan()
@@ -366,86 +406,82 @@ export default function SocialMapView() {
               />
               <Circle cx={0} cy={0} r={3} color="rgba(255, 255, 255, 0.25)" />
 
-              {/* 1. Mutual Connection Tethers */}
+              {/* 1. Mutual Connection Tethers (Constellation Web + Spotlight Highlight) */}
               {!isMacroView &&
                 connections.map((conn, idx) => {
                   const p1 = profileMap[conn.user_id_1];
                   const p2 = profileMap[conn.user_id_2];
                   if (!p1 || !p2) return null;
                   const isPending = conn.status === 'pending';
+
+                  const isEdgeHighlighted =
+                    !hasSpotlight ||
+                    (highlightedUserIds.has(conn.user_id_1) &&
+                      highlightedUserIds.has(conn.user_id_2));
+
+                  const edgeColor = isPending
+                    ? 'rgba(251, 191, 36, 0.4)'
+                    : hasSpotlight && isEdgeHighlighted
+                    ? 'rgba(56, 189, 248, 0.85)'
+                    : mapMode === 'network'
+                    ? 'rgba(148, 163, 184, 0.42)'
+                    : 'rgba(148, 163, 184, 0.2)';
+
                   return (
                     <Line
                       key={`conn_${idx}`}
                       p1={vec(p1.x, p1.y)}
                       p2={vec(p2.x, p2.y)}
-                      color={
-                        isPending
-                          ? 'rgba(251, 191, 36, 0.35)'
-                          : 'rgba(148, 163, 184, 0.24)'
-                      }
-                      strokeWidth={isPending ? 1 : 1.5}
+                      color={edgeColor}
+                      strokeWidth={hasSpotlight && isEdgeHighlighted ? 2.2 : 1.5}
+                      opacity={hasSpotlight && !isEdgeHighlighted ? 0.08 : 1.0}
                     >
                       {isPending && <DashPathEffect intervals={[4, 4]} />}
                     </Line>
                   );
                 })}
 
-              {/* 2. Unformed Clique Smart Suggestion Aura */}
-              {activeSuggestion && (
-                <Group>
-                  <Circle
-                    cx={activeSuggestion.center_x}
-                    cy={activeSuggestion.center_y}
-                    r={85}
-                    color="#fbbf24"
-                    style="stroke"
-                    strokeWidth={4}
-                    opacity={0.35}
-                  >
-                    <BlurMask blur={14} style="normal" />
-                  </Circle>
-                  <Circle
-                    cx={activeSuggestion.center_x}
-                    cy={activeSuggestion.center_y}
-                    r={85}
-                    color="#fbbf24"
-                    style="stroke"
-                    strokeWidth={1.5}
-                    opacity={0.85}
-                  >
-                    <DashPathEffect intervals={[8, 6]} />
-                  </Circle>
-                </Group>
+              {/* 2. Social Circle Mode Layers (Compact Rings + Laser Tether Beams + Spotlight) */}
+              {mapMode === 'circles' && (
+                <SkiaSocialCircles
+                  computedCircles={computedCircles}
+                  laserTethers={laserTethers}
+                  isMacroView={isMacroView}
+                  hasSpotlight={hasSpotlight}
+                  highlightedCircleIds={highlightedCircleIds}
+                  highlightedUserIds={highlightedUserIds}
+                />
               )}
 
-              {/* 3. Modular Social Circles Layer */}
-              <SkiaSocialCircles
-                computedCircles={computedCircles}
-                profileMap={profileMap}
-                userCircleColors={userCircleColors}
-                isMacroView={isMacroView}
-              />
-
-              {/* 4. Modular Skia User Nodes (Clean Nodes without Concentric Halos) */}
+              {/* 3. Modular Skia User Nodes (Greys out unconnected nodes during Spotlight!) */}
               {!isMacroView &&
-                computedProfiles.map((profile) => (
-                  <SkiaUserNode
-                    key={profile.id}
-                    profile={profile}
-                    currentUserId={currentUser.id}
-                  />
-                ))}
+                activeProfiles.map((profile) => {
+                  const isDimmed = hasSpotlight && !highlightedUserIds.has(profile.id);
+                  return (
+                    <SkiaUserNode
+                      key={profile.id}
+                      profile={profile}
+                      currentUserId={currentUser.id}
+                      isDimmed={isDimmed}
+                    />
+                  );
+                })}
             </Group>
           </Canvas>
         </View>
       </GestureDetector>
 
-      {/* Top Bar HUD with Dedicated Circles & Connections Navigation */}
+      {/* Top HUD with Map Mode Switcher (Node Network Map vs. Social Circle Map) */}
       <TopHud
-        nodeCount={computedProfiles.length}
+        nodeCount={activeProfiles.length}
         circleCount={computedCircles.length}
         isMacroView={isMacroView}
+        mapMode={mapMode}
         myProfile={myProfile}
+        onToggleMapMode={(mode) => {
+          setActiveEntity(null);
+          setMapMode(mode);
+        }}
         onOpenMyProfile={() => setIsProfilePageOpen(true)}
         onOpenCirclesOverview={() => {
           setSelectedOverviewCircle(null);
@@ -470,7 +506,7 @@ export default function SocialMapView() {
       <CirclesOverviewScreen
         visible={isCirclesOverviewOpen}
         currentUser={myProfile}
-        allProfiles={computedProfiles}
+        allProfiles={activeProfiles}
         circles={computedCircles}
         circleMembers={circleMembers}
         pendingCircleInvites={circleInvites}
@@ -493,7 +529,7 @@ export default function SocialMapView() {
       <ConnectionsScreen
         visible={isConnectionsOpen}
         currentUser={myProfile}
-        allProfiles={computedProfiles}
+        allProfiles={activeProfiles}
         connections={connections}
         circles={computedCircles}
         circleMembers={circleMembers}
@@ -515,7 +551,7 @@ export default function SocialMapView() {
       <ProfileScreen
         visible={isProfilePageOpen}
         currentUser={myProfile}
-        allProfiles={computedProfiles}
+        allProfiles={activeProfiles}
         circles={computedCircles}
         circleMembers={circleMembers}
         connections={connections}
@@ -547,12 +583,12 @@ export default function SocialMapView() {
         }}
       />
 
-      {/* Slide-up Inspector Modal for Tapped Nodes & Circles */}
+      {/* Slide-up Inspector Modal (Keeping Spotlight active on map behind the sheet!) */}
       <Modal
         visible={isModalVisible}
         transparent={true}
         animationType="slide"
-        onRequestClose={() => setIsModalVisible(false)}
+        onRequestClose={closeSheetAndClearSpotlight}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -561,28 +597,28 @@ export default function SocialMapView() {
           <TouchableOpacity
             style={styles.dismissArea}
             activeOpacity={1}
-            onPress={() => setIsModalVisible(false)}
+            onPress={closeSheetAndClearSpotlight}
           />
           <View style={styles.modalContent}>
             <EntitySheet
               entity={activeEntity}
               currentUserId={currentUser.id}
-              allProfiles={computedProfiles}
+              allProfiles={activeProfiles}
               circles={computedCircles}
               circleMembers={circleMembers}
               connections={connections}
               joinRequests={joinRequests}
               onOpenFullProfile={() => {
-                setIsModalVisible(false);
+                closeSheetAndClearSpotlight();
                 setIsProfilePageOpen(true);
               }}
               onOpenCircleDetail={(circle) => {
-                setIsModalVisible(false);
+                closeSheetAndClearSpotlight();
                 setSelectedOverviewCircle(circle);
                 setIsCirclesOverviewOpen(true);
               }}
               onOpenDirectMessage={(partner) => {
-                setIsModalVisible(false);
+                closeSheetAndClearSpotlight();
                 setSelectedDmPartner(partner);
                 setIsConnectionsOpen(true);
               }}
@@ -614,7 +650,7 @@ export default function SocialMapView() {
                 await loadMapData();
               }}
               onLeaveCircle={async (circle) => {
-                setIsModalVisible(false);
+                closeSheetAndClearSpotlight();
                 setCircleMembers((prev) =>
                   prev.filter(
                     (cm) => !(cm.circle_id === circle.id && cm.user_id === currentUser.id)
@@ -642,13 +678,13 @@ const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
     justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: 'rgba(0, 0, 0, 0.25)',
   },
   dismissArea: {
     flex: 1,
   },
   modalContent: {
-    height: '65%',
+    height: '58%',
     backgroundColor: '#0f172a',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,

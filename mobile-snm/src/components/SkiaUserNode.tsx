@@ -12,6 +12,7 @@ import { Profile, AVATAR_COLORS, DEFAULT_DEMO_USER_ID } from '../types/map';
 interface SkiaUserNodeProps {
   profile: Profile;
   currentUserId?: string;
+  isDimmed?: boolean;
 }
 
 const sub = (a: number, b: number) => a + -b;
@@ -28,9 +29,10 @@ function getFallbackColor(profile: Profile) {
 export default function SkiaUserNode({
   profile,
   currentUserId = DEFAULT_DEMO_USER_ID,
+  isDimmed = false,
 }: SkiaUserNodeProps) {
   const isCurrentUser = profile.id === currentUserId;
-  const avatarColor = getFallbackColor(profile);
+  const avatarColor = isDimmed ? '#334155' : getFallbackColor(profile);
 
   const skiaAvatar = useImage(profile.avatar_url || null);
 
@@ -40,8 +42,7 @@ export default function SkiaUserNode({
   );
 
   return (
-    <Group>
-      {/* 1. Base Disc & Fallback Silhouette */}
+    <Group opacity={isDimmed ? 0.18 : 1.0}>
       <Circle cx={profile.x} cy={profile.y} r={13} color={avatarColor} />
       {!skiaAvatar && (
         <Group>
@@ -50,7 +51,6 @@ export default function SkiaUserNode({
         </Group>
       )}
 
-      {/* 2. Clipped Profile Picture Texture */}
       {skiaAvatar && (
         <Group clip={avatarClip}>
           <SkiaImage
@@ -64,7 +64,6 @@ export default function SkiaUserNode({
         </Group>
       )}
 
-      {/* 3. Crisp Node Border Ring */}
       <Circle
         cx={profile.x}
         cy={profile.y}
@@ -74,7 +73,6 @@ export default function SkiaUserNode({
         strokeWidth={2.5}
       />
 
-      {/* 4. Online Presence Beacon Dot */}
       <Circle
         cx={profile.x + 9}
         cy={sub(profile.y, 9)}
