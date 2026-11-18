@@ -1,76 +1,83 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import {
   View,
   Text,
-  TextInput,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
-  Switch,
   Image,
-  ActivityIndicator,
 } from 'react-native';
-import { pickAndUploadAvatar } from './src/services/avatarService';
-
-const AVATAR_SWATCHES = ['#38bdf8', '#818cf8', '#34d399', '#f472b6', '#fbbf24', '#a855f7'];
+import {
+  Profile,
+  Connection,
+  CircleMember,
+  CircleJoinRequest,
+  checkIsStrongCircle,
+} from './src/types/map';
+import { ComputedCircle } from './src/services/circleEngine';
 
 interface EntitySheetProps {
   entity: { type: 'profile' | 'circle'; data: any } | null;
   currentUserId: string;
-  circles: any[];
-  circleMembers: { circle_id: string; user_id: string }[];
-  connections: { user_id_1: string; user_id_2: string }[];
-  onSaveProfile: (updates: {
-    username: string;
-    bio: string;
-    avatar_color: string;
-    avatar_url?: string;
-    is_online: boolean;
-  }) => Promise<void>;
-  onToggleCircleMembership: (circle: any, isMember: boolean) => Promise<void>;
-  onToggleConnection: (targetUserId: string, isConnected: boolean) => Promise<void>;
-  onClose: () => void;
+  allProfiles: Profile[];
+  circles: ComputedCircle[];
+  circleMembers: CircleMember[];
+  connections: Connection[];
+  joinRequests: CircleJoinRequest[];
+  onOpenFullProfile: () => void;
+  onOpenCircleDetail: (circle: ComputedCircle) => void;
+  onOpenDirectMessage: (targetProfile: Profile) => void;
+  onSendConnectionInvite: (targetUserId: string) => Promise<void>;
+  onAcceptConnectionInvite: (targetUserId: string) => Promise<void>;
+  onRemoveConnection: (targetUserId: string) => Promise<void>;
+  onRequestToJoinCircle: (circleId: string) => Promise<void>;
+  onVoteJoinRequest: (request: CircleJoinRequest, voteYes: boolean, memberCount: number) => Promise<void>;
+  onInviteConnectionToCircle: (circleId: string, inviteeId: string) => Promise<void>;
+  onLeaveCircle: (circle: ComputedCircle) => Promise<void>;
 }
 
 export default function EntitySheet({
   entity,
   currentUserId,
+  allProfiles,
   circles,
   circleMembers,
   connections,
-  onSaveProfile,
-  onToggleCircleMembership,
-  onToggleConnection,
-  onClose,
+  joinRequests,
+  onOpenFullProfile,
+  onOpenCircleDetail,
+  onOpenDirectMessage,
+  onSendConnectionInvite,
+  onAcceptConnectionInvite,
+  onRemoveConnection,
+  onRequestToJoinCircle,
+  onVoteJoinRequest,
+  onInviteConnectionToCircle,
+  onLeaveCircle,
 }: EntitySheetProps) {
-  const [username, setUsername] = useState('');
-  const [bio, setBio] = useState('');
-  const [avatarColor, setAvatarColor] = useState('#38bdf8');
-  const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
-  const [isOnline, setIsOnline] = useState(true);
-  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-
-  useEffect(() => {
-    if (entity?.type === 'profile') {
-      setUsername(entity.data.username || '');
-      setBio(entity.data.bio || 'Exploring the spatial network.');
-      setAvatarColor(entity.data.avatar_color || '#38bdf8');
-      setAvatarUrl(entity.data.avatar_url || undefined);
-      setIsOnline(entity.data.is_online !== false);
-    }
-  }, [entity]);
-
   if (!entity) {
     return (
       <View style={styles.sheetContent}>
-        <Text style={styles.placeholderText}>Tap any node or circle on the map.</Text>
+        <Text style={styles.placeholderText}>Tap any user node or social circle on the map.</Text>
       </View>
     );
   }
 
+  const profileMap: Record<string, Profile> = {};
+  allProfiles.forEach((p) => {
+    profileMap[p.id] = p;
+  });
+
+  const getConnectionRecord = (otherUserId: string) =>
+    connections.find(
+      (c) =>
+        (c.user_id_1 === currentUserId && c.user_id_2 === otherUserId) ||
+        (c.user_id_1 === otherUserId && c.user_id_2 === currentUserId)
+    );
+
+  // --- 1. USER NODE INSPECTOR (With Color-Coded Social Circle Badges!) ---
   if (entity.type === 'profile') {
-    const profile = entity.data;
+    const profile: Profile = entity.data;
     const isSelf = profile.id === currentUserId;
 
     const memberCircleIds = circleMembers
@@ -78,257 +85,332 @@ export default function EntitySheet({
       .map((cm) => cm.circle_id);
     const userCircles = circles.filter((c) => memberCircleIds.includes(c.id));
 
-    if (isSelf) {
-      const handlePickPhoto = async () => {
-        setIsUploadingPhoto(true);
-        try {
-          const uploadedUrl = await pickAndUploadAvatar(currentUserId);
-          if (uploadedUrl) {
-            setAvatarUrl(uploadedUrl);
-          }
-        } finally {
-          setIsUploadingPhoto(false);
-        }
-      };
-
-      const handleSave = async () => {
-        if (!username.trim()) return;
-        setIsSaving(true);
-        try {
-          await onSaveProfile({
-            username: username.trim(),
-            bio: bio.trim(),
-            avatar_color: avatarColor,
-            avatar_url: avatarUrl,
-            is_online: isOnline,
-          });
-          onClose();
-        } finally {
-          setIsSaving(false);
-        }
-      };
-
-      return (
-        <ScrollView style={styles.sheetContent} contentContainerStyle={{ paddingBottom: 28 }}>
-          <View style={styles.headerRow}>
-            <View style={styles.avatarHeaderLeft}>
-              <TouchableOpacity
-                style={[styles.avatarPickerCircle, { borderColor: avatarColor }]}
-                onPress={handlePickPhoto}
-                disabled={isUploadingPhoto}
-              >
-                {isUploadingPhoto ? (
-                  <ActivityIndicator color="#38bdf8" />
-                ) : avatarUrl ? (
-                  <Image source={{ uri: avatarUrl }} style={styles.avatarPreviewImg} />
-                ) : (
-                  <View style={[styles.avatarFallback, { backgroundColor: avatarColor }]}>
-                    <Text style={styles.avatarFallbackText}>
-                      {(username || 'U')[0].toUpperCase()}
-                    </Text>
-                  </View>
-                )}
-              </TouchableOpacity>
-              <View style={{ marginLeft: 14 }}>
-                <Text style={styles.badgeText}>YOUR CITIZEN NODE</Text>
-                <Text style={styles.title}>Edit Profile</Text>
-                <TouchableOpacity onPress={handlePickPhoto}>
-                  <Text style={styles.changePhotoLink}>
-                    {avatarUrl ? 'Change Profile Photo' : '+ Upload Profile Photo'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            <View style={styles.CoordPill}>
-              <Text style={styles.coordText}>
-                ({Math.round(profile.x)}, {Math.round(profile.y)})
-              </Text>
-            </View>
-          </View>
-
-          <Text style={styles.label}>Username</Text>
-          <TextInput
-            style={styles.input}
-            value={username}
-            onChangeText={setUsername}
-            placeholder="Username"
-            placeholderTextColor="#64748b"
-            autoCapitalize="none"
-          />
-
-          <Text style={styles.label}>Bio / Status Note</Text>
-          <TextInput
-            style={styles.input}
-            value={bio}
-            onChangeText={setBio}
-            placeholder="What are you building?"
-            placeholderTextColor="#64748b"
-          />
-
-          <Text style={styles.label}>Node Ring & Fallback Color</Text>
-          <View style={styles.swatchRow}>
-            {AVATAR_SWATCHES.map((swatch) => (
-              <TouchableOpacity
-                key={swatch}
-                style={[
-                  styles.swatch,
-                  { backgroundColor: swatch },
-                  avatarColor === swatch && styles.swatchSelected,
-                ]}
-                onPress={() => setAvatarColor(swatch)}
-              />
-            ))}
-          </View>
-
-          <View style={styles.switchRow}>
-            <View>
-              <Text style={styles.labelInline}>Online Presence Beacon</Text>
-              <Text style={styles.subHint}>
-                {isOnline ? 'Showing active green beacon' : 'Showing offline slate dot'}
-              </Text>
-            </View>
-            <Switch
-              value={isOnline}
-              onValueChange={setIsOnline}
-              trackColor={{ false: '#334155', true: '#22c55e' }}
-            />
-          </View>
-
-          <Text style={styles.label}>Active Circle Memberships ({userCircles.length})</Text>
-          <View style={styles.tagWrap}>
-            {userCircles.map((c) => (
-              <View key={c.id} style={styles.circleTag}>
-                <Text style={styles.circleTagText}>{c.name}</Text>
-              </View>
-            ))}
-          </View>
-
-          <TouchableOpacity
-            style={[styles.primaryButton, { backgroundColor: avatarColor }]}
-            onPress={handleSave}
-            disabled={isSaving}
-          >
-            <Text style={styles.primaryButtonText}>
-              {isSaving ? 'Syncing...' : 'Save Profile Changes'}
-            </Text>
-          </TouchableOpacity>
-        </ScrollView>
-      );
-    }
-
-    // Other Citizen Inspector
-    const isConnected = connections.some(
+    const userConnCount = connections.filter(
       (c) =>
-        (c.user_id_1 === currentUserId && c.user_id_2 === profile.id) ||
-        (c.user_id_1 === profile.id && c.user_id_2 === currentUserId)
-    );
+        c.status !== 'pending' &&
+        (c.user_id_1 === profile.id || c.user_id_2 === profile.id)
+    ).length;
+
+    const connRecord = getConnectionRecord(profile.id);
+    const isAccepted = connRecord && connRecord.status !== 'pending';
+    const isPendingSentByMe =
+      connRecord && connRecord.status === 'pending' && connRecord.requester_id === currentUserId;
+    const isPendingReceived =
+      connRecord && connRecord.status === 'pending' && connRecord.requester_id !== currentUserId;
 
     return (
-      <View style={styles.sheetContent}>
+      <ScrollView style={styles.sheetContent} contentContainerStyle={{ paddingBottom: 28 }}>
         <View style={styles.headerRow}>
-          <View style={styles.avatarHeaderLeft}>
+          <View style={styles.avatarRow}>
             {profile.avatar_url ? (
-              <Image source={{ uri: profile.avatar_url }} style={styles.otherAvatarImg} />
+              <Image source={{ uri: profile.avatar_url }} style={styles.avatarImg} />
             ) : (
               <View
                 style={[
-                  styles.otherAvatarImg,
-                  { backgroundColor: profile.avatar_color || '#38bdf8', justifyContent: 'center', alignItems: 'center' },
+                  styles.avatarImg,
+                  {
+                    backgroundColor: profile.avatar_color || '#38bdf8',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                  },
                 ]}
               >
-                <Text style={styles.avatarFallbackText}>
+                <Text style={styles.avatarInitial}>
                   {(profile.username || 'U')[0].toUpperCase()}
                 </Text>
               </View>
             )}
             <View style={{ marginLeft: 12 }}>
-              <View style={styles.statusRow}>
-                <View
-                  style={[
-                    styles.statusDot,
-                    { backgroundColor: profile.is_online !== false ? '#22c55e' : '#64748b' },
-                  ]}
-                />
-                <Text style={styles.badgeText}>
-                  {profile.is_online !== false ? 'ONLINE CITIZEN' : 'OFFLINE'}
-                </Text>
-              </View>
+              <Text style={styles.badgeText}>
+                {isSelf
+                  ? 'YOUR USER NODE'
+                  : profile.is_online !== false
+                  ? 'ONLINE NODE'
+                  : 'OFFLINE NODE'}
+              </Text>
               <Text style={styles.title}>@{profile.username}</Text>
             </View>
           </View>
-          <View style={styles.CoordPill}>
-            <Text style={styles.coordText}>
-              ({Math.round(profile.x)}, {Math.round(profile.y)})
-            </Text>
+          <View style={styles.pill}>
+            <Text style={styles.pillText}>{userConnCount} Connections</Text>
           </View>
         </View>
 
         <Text style={styles.bioText}>{profile.bio || 'Exploring the spatial network.'}</Text>
 
-        <Text style={styles.label}>Belongs to Circles ({userCircles.length})</Text>
+        {/* Color-Coded Social Circle Tags matching the Venn Diagram Ring Colors */}
+        <Text style={styles.label}>Social Circles ({userCircles.length})</Text>
         <View style={styles.tagWrap}>
           {userCircles.length === 0 ? (
-            <Text style={styles.subHint}>No active circles yet</Text>
+            <Text style={styles.emptySubText}>Not in any social circles yet</Text>
           ) : (
-            userCircles.map((c) => (
-              <View key={c.id} style={styles.circleTag}>
-                <Text style={styles.circleTagText}>{c.name}</Text>
-              </View>
-            ))
+            userCircles.map((c) => {
+              const ringColor = c.color || '#818cf8';
+              return (
+                <TouchableOpacity
+                  key={c.id}
+                  style={[styles.circleTag, { borderColor: ringColor }]}
+                  onPress={() => onOpenCircleDetail(c)}
+                >
+                  <View style={[styles.colorDot, { backgroundColor: ringColor }]} />
+                  <Text style={[styles.circleTagText, { color: ringColor }]}>{c.name}</Text>
+                </TouchableOpacity>
+              );
+            })
           )}
         </View>
 
-        <TouchableOpacity
-          style={[
-            styles.primaryButton,
-            isConnected ? styles.secondaryButton : { backgroundColor: '#38bdf8' },
-          ]}
-          onPress={() => onToggleConnection(profile.id, isConnected)}
-        >
-          <Text style={isConnected ? styles.secondaryButtonText : styles.primaryButtonText}>
-            {isConnected ? 'Disconnect Tether' : 'Connect Mutual Tether'}
-          </Text>
-        </TouchableOpacity>
-      </View>
+        {isSelf ? (
+          <TouchableOpacity style={styles.primaryButton} onPress={onOpenFullProfile}>
+            <Text style={styles.primaryButtonText}>Open Account & Profile Settings</Text>
+          </TouchableOpacity>
+        ) : (
+          <View style={{ gap: 10 }}>
+            {isAccepted && (
+              <View style={styles.actionRow}>
+                <TouchableOpacity
+                  style={[styles.primaryButton, { flex: 1, marginTop: 0 }]}
+                  onPress={() => onOpenDirectMessage(profile)}
+                >
+                  <Text style={styles.primaryButtonText}>Message @{profile.username}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.dangerOutlineBtnSmall}
+                  onPress={() => onRemoveConnection(profile.id)}
+                >
+                  <Text style={styles.dangerOutlineText}>Disconnect</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {isPendingSentByMe && (
+              <TouchableOpacity
+                style={styles.pendingBtn}
+                onPress={() => onRemoveConnection(profile.id)}
+              >
+                <Text style={styles.pendingBtnText}>Connection Invite Sent (Pending)</Text>
+              </TouchableOpacity>
+            )}
+
+            {isPendingReceived && (
+              <TouchableOpacity
+                style={[styles.primaryButton, { backgroundColor: '#34d399' }]}
+                onPress={() => onAcceptConnectionInvite(profile.id)}
+              >
+                <Text style={styles.primaryButtonText}>Accept Connection Invite</Text>
+              </TouchableOpacity>
+            )}
+
+            {!connRecord && (
+              <TouchableOpacity
+                style={styles.primaryButton}
+                onPress={() => onSendConnectionInvite(profile.id)}
+              >
+                <Text style={styles.primaryButtonText}>Send Connection Invite</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+      </ScrollView>
     );
   }
 
-  // Social Circle Inspector
-  const circle = entity.data;
-  const isMember = circleMembers.some(
-    (cm) => cm.circle_id === circle.id && cm.user_id === currentUserId
+  // --- 2. SOCIAL CIRCLE INSPECTOR ---
+  const circle: ComputedCircle = entity.data;
+  const ringColor = circle.color || '#818cf8';
+  const membersInCircle = circleMembers
+    .filter((cm) => cm.circle_id === circle.id)
+    .map((cm) => profileMap[cm.user_id])
+    .filter(Boolean);
+
+  const isMember = membersInCircle.some((m) => m.id === currentUserId);
+  const isStrong = checkIsStrongCircle(circle.id, circleMembers, connections);
+  const adminProfile = circle.admin_id ? profileMap[circle.admin_id] : membersInCircle[0];
+
+  const circleRequests = joinRequests.filter(
+    (jr) => jr.circle_id === circle.id && jr.status === 'pending'
   );
+  const myPendingRequest = circleRequests.find((jr) => jr.requester_id === currentUserId);
+
+  const myAcceptedConns = connections
+    .filter(
+      (c) =>
+        c.status !== 'pending' &&
+        (c.user_id_1 === currentUserId || c.user_id_2 === currentUserId)
+    )
+    .map((c) => (c.user_id_1 === currentUserId ? c.user_id_2 : c.user_id_1));
+
+  const invitableFriends = myAcceptedConns
+    .filter((fid) => !membersInCircle.some((m) => m.id === fid))
+    .map((fid) => profileMap[fid])
+    .filter(Boolean);
+
+  const majorityNeeded = Math.floor(membersInCircle.length / 2) + 1;
 
   return (
-    <View style={styles.sheetContent}>
+    <ScrollView style={styles.sheetContent} contentContainerStyle={{ paddingBottom: 32 }}>
       <View style={styles.headerRow}>
-        <View>
-          <Text style={styles.badgeText}>SOCIAL CIRCLE TERRITORY</Text>
-          <Text style={styles.title}>{circle.name}</Text>
-        </View>
-        <View style={styles.CoordPill}>
-          <Text style={styles.coordText}>{circle.member_count} Members</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.badgeText, { color: isStrong ? '#34d399' : '#fbbf24' }]}>
+            {isStrong
+              ? 'STRONG SOCIAL CIRCLE (SOLID RING)'
+              : 'WEAK SOCIAL CIRCLE (DOTTED RING)'}
+          </Text>
+          <View style={styles.circleTitleRow}>
+            <View style={[styles.colorDotLarge, { backgroundColor: ringColor }]} />
+            <Text style={[styles.title, { color: ringColor }]}>{circle.name}</Text>
+          </View>
+          <Text style={styles.adminSub}>
+            Admin: @{adminProfile?.username || 'Creator'} • {membersInCircle.length} Members
+          </Text>
         </View>
       </View>
 
-      <Text style={styles.bioText}>
-        Joining or leaving this circle immediately recalculates your node's centroid gravity across
-        the map.
-      </Text>
+      {isMember && (
+        <TouchableOpacity
+          style={[styles.primaryButton, { backgroundColor: ringColor, marginBottom: 12 }]}
+          onPress={() => onOpenCircleDetail(circle)}
+        >
+          <Text style={styles.primaryButtonText}>Open Circle Overview & Group Chat →</Text>
+        </TouchableOpacity>
+      )}
 
-      <TouchableOpacity
-        style={[
-          styles.primaryButton,
-          isMember ? styles.leaveButton : { backgroundColor: '#818cf8' },
-        ]}
-        onPress={() => onToggleCircleMembership(circle, isMember)}
-      >
-        <Text style={isMember ? styles.leaveButtonText : styles.primaryButtonText}>
-          {isMember ? 'Leave Circle (Shift Centroid)' : 'Join Circle (Pull Node Here)'}
-        </Text>
-      </TouchableOpacity>
-    </View>
+      {!isMember && (
+        <View style={styles.joinBox}>
+          <Text style={styles.bioText}>
+            To join this social circle, your request is posted to the circle's chat where a
+            majority ({majorityNeeded} of {membersInCircle.length} members) must vote YES.
+          </Text>
+          {myPendingRequest ? (
+            <View style={styles.pendingBtn}>
+              <Text style={styles.pendingBtnText}>
+                Join Request Pending Vote ({myPendingRequest.yes_votes?.length || 0}/
+                {majorityNeeded} Yes Votes)
+              </Text>
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={styles.primaryButton}
+              onPress={() => onRequestToJoinCircle(circle.id)}
+            >
+              <Text style={styles.primaryButtonText}>
+                Request to Join Circle (Start Majority Vote)
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
+
+      {isMember && circleRequests.length > 0 && (
+        <View style={styles.voteSection}>
+          <Text style={styles.label}>
+            Circle Chat • Pending Join Requests ({circleRequests.length})
+          </Text>
+          {circleRequests.map((req) => {
+            const requester = profileMap[req.requester_id];
+            const yesCount = (req.yes_votes || []).length;
+            const noCount = (req.no_votes || []).length;
+            const hasVotedYes = (req.yes_votes || []).includes(currentUserId);
+            const hasVotedNo = (req.no_votes || []).includes(currentUserId);
+
+            return (
+              <View key={req.id} style={styles.voteCard}>
+                <Text style={styles.voteTitle}>
+                  @{requester?.username || 'User'} requested to join {circle.name}
+                </Text>
+                <Text style={styles.voteSub}>
+                  Majority required: {majorityNeeded} YES votes • Current: {yesCount} YES /{' '}
+                  {noCount} NO
+                </Text>
+                <View style={styles.voteBtnRow}>
+                  <TouchableOpacity
+                    style={[styles.voteYesBtn, hasVotedYes && styles.voteBtnActive]}
+                    onPress={() => onVoteJoinRequest(req, true, membersInCircle.length)}
+                  >
+                    <Text style={styles.voteYesText}>
+                      Vote YES ({yesCount}/{majorityNeeded})
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.voteNoBtn, hasVotedNo && styles.voteBtnActive]}
+                    onPress={() => onVoteJoinRequest(req, false, membersInCircle.length)}
+                  >
+                    <Text style={styles.voteNoText}>Vote NO ({noCount})</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      )}
+
+      <Text style={styles.label}>Circle Members ({membersInCircle.length})</Text>
+      {membersInCircle.map((member) => {
+        const isMe = member.id === currentUserId;
+        const isCircleAdmin = member.id === circle.admin_id;
+        const conn = getConnectionRecord(member.id);
+        const isConnected = conn && conn.status !== 'pending';
+        const isPending = conn && conn.status === 'pending';
+
+        return (
+          <View key={member.id} style={styles.memberRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.memberName}>
+                @{member.username} {isMe ? '(You)' : ''} {isCircleAdmin ? '• Admin' : ''}
+              </Text>
+              <Text style={styles.memberSub}>
+                {isMe
+                  ? 'Active Member'
+                  : isConnected
+                  ? 'Connected with you'
+                  : 'In this circle via mutual connection'}
+              </Text>
+            </View>
+
+            {!isMe && !isConnected && !isPending && (
+              <TouchableOpacity
+                style={styles.connectMiniBtn}
+                onPress={() => onSendConnectionInvite(member.id)}
+              >
+                <Text style={styles.connectMiniText}>+ Connect</Text>
+              </TouchableOpacity>
+            )}
+
+            {!isMe && isPending && (
+              <View style={styles.pendingMiniPill}>
+                <Text style={styles.pendingMiniText}>Invite Pending</Text>
+              </View>
+            )}
+          </View>
+        );
+      })}
+
+      {isMember && invitableFriends.length > 0 && (
+        <View style={{ marginTop: 12 }}>
+          <Text style={styles.label}>Invite Your Mutual Connections</Text>
+          <View style={styles.tagWrap}>
+            {invitableFriends.map((friend) => (
+              <TouchableOpacity
+                key={friend.id}
+                style={styles.inviteChip}
+                onPress={() => onInviteConnectionToCircle(circle.id, friend.id)}
+              >
+                <Text style={styles.inviteChipText}>+ Invite @{friend.username}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+      )}
+
+      {isMember && (
+        <TouchableOpacity
+          style={[styles.dangerOutlineBtn, { marginTop: 18 }]}
+          onPress={() => onLeaveCircle(circle)}
+        >
+          <Text style={styles.dangerOutlineText}>Leave Social Circle</Text>
+        </TouchableOpacity>
+      )}
+    </ScrollView>
   );
 }
 
@@ -342,60 +424,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 14,
+    marginBottom: 12,
   },
-  avatarHeaderLeft: {
+  avatarRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
-  avatarPickerCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    borderWidth: 2.5,
-    overflow: 'hidden',
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#1e293b',
-  },
-  avatarPreviewImg: {
-    width: '100%',
-    height: '100%',
-  },
-  otherAvatarImg: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+  avatarImg: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     borderWidth: 2,
     borderColor: '#38bdf8',
   },
-  avatarFallback: {
-    width: '100%',
-    height: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  avatarFallbackText: {
+  avatarInitial: {
     color: '#090d16',
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '900',
-  },
-  changePhotoLink: {
-    color: '#38bdf8',
-    fontSize: 12,
-    fontWeight: '700',
-    marginTop: 4,
-  },
-  statusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 2,
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    marginRight: 6,
   },
   badgeText: {
     fontSize: 10,
@@ -403,13 +448,29 @@ const styles = StyleSheet.create({
     color: '#38bdf8',
     letterSpacing: 0.8,
   },
+  circleTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  colorDotLarge: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    marginRight: 8,
+  },
   title: {
-    fontSize: 20,
+    fontSize: 21,
     fontWeight: 'bold',
     color: '#f8fafc',
     marginTop: 2,
   },
-  CoordPill: {
+  adminSub: {
+    color: '#94a3b8',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  pill: {
     backgroundColor: '#1e293b',
     paddingHorizontal: 10,
     paddingVertical: 5,
@@ -417,72 +478,29 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#334155',
   },
-  coordText: {
+  pillText: {
     color: '#94a3b8',
     fontSize: 11,
     fontWeight: '600',
   },
   bioText: {
     color: '#cbd5e1',
-    fontSize: 14,
-    lineHeight: 20,
-    marginBottom: 16,
+    fontSize: 13,
+    lineHeight: 19,
+    marginBottom: 14,
+  },
+  emptySubText: {
+    color: '#64748b',
+    fontSize: 12,
   },
   label: {
     color: '#94a3b8',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
     marginTop: 12,
-    marginBottom: 6,
+    marginBottom: 8,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
-  },
-  labelInline: {
-    color: '#f8fafc',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  subHint: {
-    color: '#64748b',
-    fontSize: 12,
-    marginTop: 2,
-  },
-  input: {
-    backgroundColor: '#1e293b',
-    color: '#f8fafc',
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#334155',
-    fontSize: 14,
-  },
-  swatchRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginVertical: 4,
-  },
-  swatch: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
-  swatchSelected: {
-    borderColor: '#ffffff',
-    transform: [{ scale: 1.12 }],
-  },
-  switchRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: '#1e293b',
-    padding: 12,
-    borderRadius: 10,
-    marginTop: 14,
-    borderWidth: 1,
-    borderColor: '#334155',
   },
   tagWrap: {
     flexDirection: 'row',
@@ -491,48 +509,190 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   circleTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
     backgroundColor: '#1e293b',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#475569',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1.5,
+  },
+  colorDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginRight: 7,
   },
   circleTagText: {
-    color: '#e2e8f0',
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '800',
+  },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 8,
   },
   primaryButton: {
-    paddingVertical: 14,
+    backgroundColor: '#38bdf8',
+    paddingVertical: 13,
     borderRadius: 10,
     alignItems: 'center',
-    marginTop: 12,
+    marginTop: 10,
   },
   primaryButtonText: {
     color: '#090d16',
     fontWeight: '800',
     fontSize: 14,
   },
-  secondaryButton: {
+  pendingBtn: {
     backgroundColor: '#1e293b',
+    paddingVertical: 13,
+    borderRadius: 10,
+    alignItems: 'center',
+    marginTop: 10,
+    borderWidth: 1,
+    borderColor: '#fbbf24',
+  },
+  pendingBtnText: {
+    color: '#fbbf24',
+    fontWeight: '700',
+    fontSize: 13,
+  },
+  dangerOutlineBtn: {
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    paddingVertical: 13,
+    borderRadius: 10,
+    alignItems: 'center',
     borderWidth: 1,
     borderColor: '#ef4444',
   },
-  secondaryButtonText: {
+  dangerOutlineBtnSmall: {
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#ef4444',
+  },
+  dangerOutlineText: {
     color: '#ef4444',
     fontWeight: '700',
-    fontSize: 14,
+    fontSize: 13,
   },
-  leaveButton: {
+  joinBox: {
+    marginVertical: 8,
+  },
+  voteSection: {
+    marginVertical: 8,
+  },
+  voteCard: {
+    backgroundColor: '#1e293b',
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#fbbf24',
+    marginBottom: 8,
+  },
+  voteTitle: {
+    color: '#f8fafc',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  voteSub: {
+    color: '#94a3b8',
+    fontSize: 11,
+    marginTop: 3,
+    marginBottom: 10,
+  },
+  voteBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  voteYesBtn: {
+    flex: 1,
+    backgroundColor: 'rgba(52, 211, 153, 0.2)',
+    paddingVertical: 8,
+    borderRadius: 6,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#34d399',
+  },
+  voteYesText: {
+    color: '#34d399',
+    fontWeight: '800',
+    fontSize: 12,
+  },
+  voteNoBtn: {
+    flex: 1,
     backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    paddingVertical: 8,
+    borderRadius: 6,
+    alignItems: 'center',
     borderWidth: 1,
     borderColor: '#ef4444',
   },
-  leaveButtonText: {
+  voteNoText: {
     color: '#ef4444',
     fontWeight: '700',
-    fontSize: 14,
+    fontSize: 12,
+  },
+  voteBtnActive: {
+    borderWidth: 2,
+  },
+  memberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1e293b',
+    padding: 11,
+    borderRadius: 9,
+    marginBottom: 6,
+  },
+  memberName: {
+    color: '#f8fafc',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  memberSub: {
+    color: '#64748b',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  connectMiniBtn: {
+    backgroundColor: '#38bdf8',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+  },
+  connectMiniText: {
+    color: '#090d16',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  pendingMiniPill: {
+    backgroundColor: '#334155',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  pendingMiniText: {
+    color: '#fbbf24',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  inviteChip: {
+    backgroundColor: 'rgba(129, 140, 248, 0.18)',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 7,
+    borderWidth: 1,
+    borderColor: '#818cf8',
+  },
+  inviteChipText: {
+    color: '#818cf8',
+    fontSize: 12,
+    fontWeight: '700',
   },
   placeholderText: {
     color: '#64748b',

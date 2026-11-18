@@ -7,8 +7,17 @@ import {
   TouchableOpacity,
   KeyboardAvoidingView,
   Platform,
+  Alert,
 } from 'react-native';
-import { Canvas, Circle, Group, Line, BlurMask, vec } from '@shopify/react-native-skia';
+import {
+  Canvas,
+  Circle,
+  Group,
+  Line,
+  BlurMask,
+  DashPathEffect,
+  vec,
+} from '@shopify/react-native-skia';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import {
   useDerivedValue,
@@ -19,31 +28,50 @@ import {
 } from 'react-native-reanimated';
 import EntitySheet from './EntitySheet';
 import SkiaUserNode from './src/components/SkiaUserNode';
+import SkiaSocialCircles from './src/components/SkiaSocialCircles';
 import TopHud from './src/components/TopHud';
 import SuggestionBanner from './src/components/SuggestionBanner';
+import AuthScreen from './src/screens/AuthScreen';
+import ProfileScreen from './src/screens/ProfileScreen';
+import CirclesOverviewScreen from './src/screens/CirclesOverviewScreen';
+import ConnectionsScreen from './src/screens/ConnectionsScreen';
+import {
+  computeGraphLayout,
+  findTappedCircle,
+  ComputedCircle,
+} from './src/services/circleEngine';
 import {
   Profile,
   CircleData,
   Connection,
   CircleMember,
+  CircleInvite,
+  CircleJoinRequest,
   CircleSuggestion,
-  CURRENT_USER_ID,
   MIN_ZOOM,
   MAX_ZOOM,
   WORLD_BOUND,
-  NEON_PALETTE,
 } from './src/types/map';
 import {
   fetchVisibleProfiles,
   fetchCircles,
   fetchConnections,
   fetchCircleMembers,
+  fetchCircleInvites,
+  fetchCircleJoinRequests,
   fetchPendingSuggestions,
   acceptCircleSuggestion,
   recalculateNodePositions,
   updateUserProfile,
-  toggleCircleMembership,
-  toggleUserConnection,
+  sendConnectionInvite,
+  acceptConnectionInvite,
+  removeOrDeclineConnection,
+  createSocialCircleWithInvites,
+  inviteConnectionToCircle,
+  respondToCircleInvite,
+  requestToJoinCircle,
+  castJoinRequestVote,
+  leaveSocialCircle,
   subscribeToPositionUpdates,
   subscribeToSuggestions,
   subscribeToCircles,
@@ -51,11 +79,30 @@ import {
 
 const { width, height } = Dimensions.get('window');
 
+const sub = (a: number, b: number) => {
+  'worklet';
+  return a + -b;
+};
+
+const mul = (a: number, b: number) => {
+  'worklet';
+  return a / (1 / b);
+};
+
 export default function SocialMapView() {
+  const [currentUser, setCurrentUser] = useState<Profile | null>(null);
+  const [isProfilePageOpen, setIsProfilePageOpen] = useState(false);
+  const [isCirclesOverviewOpen, setIsCirclesOverviewOpen] = useState(false);
+  const [selectedOverviewCircle, setSelectedOverviewCircle] = useState<ComputedCircle | null>(null);
+  const [isConnectionsOpen, setIsConnectionsOpen] = useState(false);
+  const [selectedDmPartner, setSelectedDmPartner] = useState<Profile | null>(null);
+
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [circles, setCircles] = useState<CircleData[]>([]);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [circleMembers, setCircleMembers] = useState<CircleMember[]>([]);
+  const [circleInvites, setCircleInvites] = useState<CircleInvite[]>([]);
+  const [joinRequests, setJoinRequests] = useState<CircleJoinRequest[]>([]);
   const [suggestions, setSuggestions] = useState<CircleSuggestion[]>([]);
   const [isCreatingCircle, setIsCreatingCircle] = useState(false);
   const [isMacroView, setIsMacroView] = useState(false);
@@ -71,16 +118,35 @@ export default function SocialMapView() {
   const savedX = useSharedValue(width / 2);
   const savedY = useSharedValue(height / 2);
 
+  const cameraTransform = useDerivedValue(() => [
+    { translateX: translateX.value },
+    { translateY: translateY.value },
+    { scale: scale.value },
+  ]);
+
+  const { computedProfiles, computedCircles, userCircleColors } = useMemo(
+    () => computeGraphLayout(circles, circleMembers, profiles, connections),
+    [circles, circleMembers, profiles, connections]
+  );
+
+  const profileMap = useMemo(() => {
+    const map: Record<string, Profile> = {};
+    computedProfiles.forEach((p) => {
+      map[p.id] = p;
+    });
+    return map;
+  }, [computedProfiles]);
+
   const profilesRef = useRef<Profile[]>([]);
-  const circlesRef = useRef<CircleData[]>([]);
+  const computedCirclesRef = useRef<ComputedCircle[]>([]);
 
   useEffect(() => {
-    profilesRef.current = profiles;
-  }, [profiles]);
+    profilesRef.current = computedProfiles;
+  }, [computedProfiles]);
 
   useEffect(() => {
-    circlesRef.current = circles;
-  }, [circles]);
+    computedCirclesRef.current = computedCircles;
+  }, [computedCircles]);
 
   useAnimatedReaction(
     () => scale.value < 0.65,
@@ -91,31 +157,50 @@ export default function SocialMapView() {
     }
   );
 
-  async function loadMapData() {
+  async function loadMapData(activeUserId?: string) {
+    const uid = activeUserId || currentUser?.id;
+    if (!uid) return;
+
     try {
-      const [dataProfiles, dataCircles, dataConnections, dataMembers, dataSuggestions] =
-        await Promise.all([
-          fetchVisibleProfiles(-2000, 2000, -2000, 2000),
-          fetchCircles(),
-          fetchConnections().catch(() => []),
-          fetchCircleMembers().catch(() => []),
-          fetchPendingSuggestions(CURRENT_USER_ID).catch(() => []),
-        ]);
+      const [
+        dataProfiles,
+        dataCircles,
+        dataConnections,
+        dataMembers,
+        dataInvites,
+        dataJoinReqs,
+        dataSuggestions,
+      ] = await Promise.all([
+        fetchVisibleProfiles(-2000, 2000, -2000, 2000),
+        fetchCircles(),
+        fetchConnections().catch(() => []),
+        fetchCircleMembers().catch(() => []),
+        fetchCircleInvites(uid).catch(() => []),
+        fetchCircleJoinRequests().catch(() => []),
+        fetchPendingSuggestions(uid).catch(() => []),
+      ]);
 
       setProfiles(dataProfiles);
       setCircles(dataCircles);
       setConnections(dataConnections);
       setCircleMembers(dataMembers);
+      setCircleInvites(dataInvites);
+      setJoinRequests(dataJoinReqs);
       setSuggestions(dataSuggestions);
+
+      const updatedMe = dataProfiles.find((p: Profile) => p.id === uid);
+      if (updatedMe) setCurrentUser(updatedMe);
     } catch (err) {
       console.error('Error loading map data:', err);
     }
   }
 
   useEffect(() => {
+    if (!currentUser?.id) return;
+
     async function initMap() {
       await recalculateNodePositions().catch(console.error);
-      await loadMapData();
+      await loadMapData(currentUser?.id);
     }
 
     initMap();
@@ -130,14 +215,14 @@ export default function SocialMapView() {
       if (payload.eventType === 'UPDATE' && payload.new.is_created) {
         setSuggestions((prev) => prev.filter((s) => s.id !== payload.new.id));
       } else if (payload.eventType === 'INSERT' && !payload.new.is_created) {
-        if (payload.new.member_ids?.includes(CURRENT_USER_ID)) {
+        if (payload.new.member_ids?.includes(currentUser.id)) {
           setSuggestions((prev) => [...prev, payload.new]);
         }
       }
     });
 
     const circleSub = subscribeToCircles(async () => {
-      await loadMapData();
+      await loadMapData(currentUser.id);
     });
 
     return () => {
@@ -145,63 +230,15 @@ export default function SocialMapView() {
       sugSub.unsubscribe();
       circleSub.unsubscribe();
     };
-  }, []);
+  }, [currentUser?.id]);
 
-  const circleColorMap = useMemo(() => {
-    const map: Record<string, string> = {};
-    circles.forEach((c, idx) => {
-      map[c.id] = NEON_PALETTE[idx % NEON_PALETTE.length];
-    });
-    return map;
-  }, [circles]);
-
-  const circleDataMap = useMemo(() => {
-    const map: Record<string, CircleData> = {};
-    circles.forEach((c) => {
-      map[c.id] = c;
-    });
-    return map;
-  }, [circles]);
-
-  const userCircleColors = useMemo(() => {
-    const map: Record<string, string[]> = {};
-    circleMembers.forEach((cm) => {
-      const color = circleColorMap[cm.circle_id];
-      if (color) {
-        if (!map[cm.user_id]) map[cm.user_id] = [];
-        if (!map[cm.user_id].includes(color)) {
-          map[cm.user_id].push(color);
-        }
-      }
-    });
-    return map;
-  }, [circleMembers, circleColorMap]);
-
-  const profileMap = useMemo(() => {
-    const map: Record<string, Profile> = {};
-    profiles.forEach((p) => {
-      map[p.id] = p;
-    });
-    return map;
-  }, [profiles]);
+  if (!currentUser) {
+    return <AuthScreen onAuthenticated={(user) => setCurrentUser(user)} />;
+  }
 
   const openSheet = (entity: { type: 'profile' | 'circle'; data: any }) => {
     setActiveEntity(entity);
     setIsModalVisible(true);
-  };
-
-  const handleOpenMyProfile = () => {
-    const me = profileMap[CURRENT_USER_ID];
-    if (!me) return;
-
-    scale.value = withSpring(1.2);
-    savedScale.value = 1.2;
-    translateX.value = withSpring(width / 2 - me.x * 1.2);
-    translateY.value = withSpring(height / 2 - me.y * 1.2);
-    savedX.value = width / 2 - me.x * 1.2;
-    savedY.value = height / 2 - me.y * 1.2;
-
-    openSheet({ type: 'profile', data: me });
   };
 
   const handleSaveProfile = async (updates: {
@@ -212,67 +249,10 @@ export default function SocialMapView() {
     is_online: boolean;
   }) => {
     setProfiles((prev) =>
-      prev.map((p) => (p.id === CURRENT_USER_ID ? { ...p, ...updates } : p))
+      prev.map((p) => (p.id === currentUser.id ? { ...p, ...updates } : p))
     );
-
-    try {
-      await updateUserProfile(CURRENT_USER_ID, updates);
-    } catch (err) {
-      console.error('Failed to save profile:', err);
-      await loadMapData();
-    }
-  };
-
-  const handleToggleCircleMembership = async (circle: CircleData, isMember: boolean) => {
-    const nextCount = isMember ? Math.max(1, circle.member_count - 1) : circle.member_count + 1;
-
-    setCircles((prev) =>
-      prev.map((c) => (c.id === circle.id ? { ...c, member_count: nextCount } : c))
-    );
-
-    if (isMember) {
-      setCircleMembers((prev) =>
-        prev.filter((cm) => !(cm.circle_id === circle.id && cm.user_id === CURRENT_USER_ID))
-      );
-    } else {
-      setCircleMembers((prev) => [...prev, { circle_id: circle.id, user_id: CURRENT_USER_ID }]);
-    }
-
-    setIsModalVisible(false);
-
-    try {
-      await toggleCircleMembership(circle.id, CURRENT_USER_ID, isMember, circle.member_count);
-      await loadMapData();
-    } catch (err) {
-      console.error('Failed to toggle circle membership:', err);
-      await loadMapData();
-    }
-  };
-
-  const handleToggleConnection = async (targetUserId: string, isConnected: boolean) => {
-    if (isConnected) {
-      setConnections((prev) =>
-        prev.filter(
-          (c) =>
-            !(
-              (c.user_id_1 === CURRENT_USER_ID && c.user_id_2 === targetUserId) ||
-              (c.user_id_1 === targetUserId && c.user_id_2 === CURRENT_USER_ID)
-            )
-        )
-      );
-    } else {
-      setConnections((prev) => [
-        ...prev,
-        { user_id_1: CURRENT_USER_ID, user_id_2: targetUserId },
-      ]);
-    }
-
-    try {
-      await toggleUserConnection(CURRENT_USER_ID, targetUserId, isConnected);
-    } catch (err) {
-      console.error('Failed to toggle connection:', err);
-      await loadMapData();
-    }
+    setCurrentUser((prev) => (prev ? { ...prev, ...updates } : prev));
+    await updateUserProfile(currentUser.id, updates);
   };
 
   const handleCanvasTap = (screenX: number, screenY: number) => {
@@ -280,42 +260,42 @@ export default function SocialMapView() {
     const currentTx = translateX.value;
     const currentTy = translateY.value;
 
-    const worldX = (screenX - currentTx) / currentScale;
-    const worldY = (screenY - currentTy) / currentScale;
+    const worldX = sub(screenX, currentTx) / currentScale;
+    const worldY = sub(screenY, currentTy) / currentScale;
 
     if (currentScale >= 0.65) {
       for (const profile of profilesRef.current) {
         const hitRadius = 28;
-        const dx = worldX - profile.x;
-        const dy = worldY - profile.y;
-        if (Math.sqrt(dx * dx + dy * dy) <= hitRadius) {
+        const dx = sub(worldX, profile.x);
+        const dy = sub(worldY, profile.y);
+        if (Math.sqrt(mul(dx, dx) + mul(dy, dy)) <= hitRadius) {
           openSheet({ type: 'profile', data: profile });
           return;
         }
       }
     }
 
-    for (const circle of circlesRef.current) {
-      const radius = Math.max(50, 35 + circle.member_count * 16);
-      const dx = worldX - circle.center_x;
-      const dy = worldY - circle.center_y;
-      if (Math.sqrt(dx * dx + dy * dy) <= radius) {
-        openSheet({ type: 'circle', data: circle });
-        return;
-      }
+    const tappedCircle = findTappedCircle(
+      worldX,
+      worldY,
+      computedCirclesRef.current,
+      currentScale < 0.65
+    );
+    if (tappedCircle) {
+      openSheet({ type: 'circle', data: tappedCircle });
     }
   };
 
   const panGesture = Gesture.Pan()
     .onUpdate((e) => {
       'worklet';
-      const maxPanX = WORLD_BOUND * scale.value;
-      const maxPanY = WORLD_BOUND * scale.value;
+      const maxPanX = WORLD_BOUND / (1 / scale.value);
+      const maxPanY = WORLD_BOUND / (1 / scale.value);
       const nextX = savedX.value + e.translationX;
       const nextY = savedY.value + e.translationY;
 
-      translateX.value = Math.max(width / 2 - maxPanX, Math.min(width / 2 + maxPanX, nextX));
-      translateY.value = Math.max(height / 2 - maxPanY, Math.min(height / 2 + maxPanY, nextY));
+      translateX.value = Math.max(width / 2 + -maxPanX, Math.min(width / 2 + maxPanX, nextX));
+      translateY.value = Math.max(height / 2 + -maxPanY, Math.min(height / 2 + maxPanY, nextY));
     })
     .onEnd(() => {
       'worklet';
@@ -326,7 +306,8 @@ export default function SocialMapView() {
   const pinchGesture = Gesture.Pinch()
     .onUpdate((e) => {
       'worklet';
-      scale.value = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, savedScale.value * e.scale));
+      const nextScale = savedScale.value / (1 / e.scale);
+      scale.value = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextScale));
     })
     .onEnd(() => {
       'worklet';
@@ -344,12 +325,6 @@ export default function SocialMapView() {
     Gesture.Simultaneous(panGesture, pinchGesture)
   );
 
-  const cameraTransform = useDerivedValue(() => [
-    { translateX: translateX.value },
-    { translateY: translateY.value },
-    { scale: scale.value },
-  ]);
-
   const handleRecenter = () => {
     scale.value = withSpring(1);
     savedScale.value = 1;
@@ -362,7 +337,7 @@ export default function SocialMapView() {
   const handleCreateSuggestedCircle = async (suggestion: CircleSuggestion) => {
     setIsCreatingCircle(true);
     try {
-      await acceptCircleSuggestion(suggestion);
+      await acceptCircleSuggestion(suggestion, currentUser.id);
       setSuggestions((prev) => prev.filter((s) => s.id !== suggestion.id));
       await loadMapData();
     } catch (err: any) {
@@ -373,7 +348,7 @@ export default function SocialMapView() {
   };
 
   const activeSuggestion = suggestions[0];
-  const myProfile = profileMap[CURRENT_USER_ID];
+  const myProfile = profileMap[currentUser.id] || currentUser;
 
   return (
     <View style={styles.container}>
@@ -397,34 +372,21 @@ export default function SocialMapView() {
                   const p1 = profileMap[conn.user_id_1];
                   const p2 = profileMap[conn.user_id_2];
                   if (!p1 || !p2) return null;
+                  const isPending = conn.status === 'pending';
                   return (
                     <Line
-                      key={`conn-${idx}`}
+                      key={`conn_${idx}`}
                       p1={vec(p1.x, p1.y)}
                       p2={vec(p2.x, p2.y)}
-                      color="rgba(148, 163, 184, 0.22)"
-                      strokeWidth={1.5}
-                    />
-                  );
-                })}
-
-              {/* 1B. Multi-Circle Centroid Gravity Tethers */}
-              {!isMacroView &&
-                circleMembers.map((cm, idx) => {
-                  const user = profileMap[cm.user_id];
-                  const circle = circleDataMap[cm.circle_id];
-                  const userColors = userCircleColors[cm.user_id] || [];
-                  if (!user || !circle || userColors.length < 2) return null;
-                  const neonColor = circleColorMap[cm.circle_id] || '#818cf8';
-                  return (
-                    <Line
-                      key={`grav-${idx}`}
-                      p1={vec(user.x, user.y)}
-                      p2={vec(circle.center_x, circle.center_y)}
-                      color={neonColor}
-                      strokeWidth={1}
-                      opacity={0.28}
-                    />
+                      color={
+                        isPending
+                          ? 'rgba(251, 191, 36, 0.35)'
+                          : 'rgba(148, 163, 184, 0.24)'
+                      }
+                      strokeWidth={isPending ? 1 : 1.5}
+                    >
+                      {isPending && <DashPathEffect intervals={[4, 4]} />}
+                    </Line>
                   );
                 })}
 
@@ -450,77 +412,27 @@ export default function SocialMapView() {
                     style="stroke"
                     strokeWidth={1.5}
                     opacity={0.85}
-                  />
+                  >
+                    <DashPathEffect intervals={[8, 6]} />
+                  </Circle>
                 </Group>
               )}
 
-              {/* 3. Neon Orbital Rings */}
-              {circles.map((circle) => {
-                const densityRadius = Math.max(50, 35 + circle.member_count * 16);
-                const neonColor = circleColorMap[circle.id] || '#818cf8';
+              {/* 3. Modular Social Circles Layer */}
+              <SkiaSocialCircles
+                computedCircles={computedCircles}
+                profileMap={profileMap}
+                userCircleColors={userCircleColors}
+                isMacroView={isMacroView}
+              />
 
-                return (
-                  <Group key={circle.id}>
-                    <Circle
-                      cx={circle.center_x}
-                      cy={circle.center_y}
-                      r={densityRadius}
-                      color={neonColor}
-                      style="stroke"
-                      strokeWidth={6}
-                      opacity={0.35}
-                    >
-                      <BlurMask blur={12} style="normal" />
-                    </Circle>
-                    <Circle
-                      cx={circle.center_x}
-                      cy={circle.center_y}
-                      r={densityRadius - 8}
-                      color={neonColor}
-                      style="stroke"
-                      strokeWidth={1}
-                      opacity={0.3}
-                    />
-                    <Circle
-                      cx={circle.center_x}
-                      cy={circle.center_y}
-                      r={densityRadius}
-                      color={neonColor}
-                      style="stroke"
-                      strokeWidth={2.5}
-                      opacity={0.95}
-                    />
-
-                    {isMacroView && (
-                      <Group>
-                        <Circle
-                          cx={circle.center_x}
-                          cy={circle.center_y}
-                          r={24}
-                          color={neonColor}
-                          opacity={0.85}
-                        />
-                        <Circle
-                          cx={circle.center_x}
-                          cy={circle.center_y}
-                          r={24}
-                          color="#ffffff"
-                          style="stroke"
-                          strokeWidth={2}
-                        />
-                      </Group>
-                    )}
-                  </Group>
-                );
-              })}
-
-              {/* 4. Modular Skia User Nodes (with Clipped Profile Pictures) */}
+              {/* 4. Modular Skia User Nodes (Clean Nodes without Concentric Halos) */}
               {!isMacroView &&
-                profiles.map((profile) => (
+                computedProfiles.map((profile) => (
                   <SkiaUserNode
                     key={profile.id}
                     profile={profile}
-                    memberColors={userCircleColors[profile.id] || []}
+                    currentUserId={currentUser.id}
                   />
                 ))}
             </Group>
@@ -528,17 +440,25 @@ export default function SocialMapView() {
         </View>
       </GestureDetector>
 
-      {/* Modular Top Bar HUD */}
+      {/* Top Bar HUD with Dedicated Circles & Connections Navigation */}
       <TopHud
-        nodeCount={profiles.length}
-        circleCount={circles.length}
+        nodeCount={computedProfiles.length}
+        circleCount={computedCircles.length}
         isMacroView={isMacroView}
         myProfile={myProfile}
-        onOpenMyProfile={handleOpenMyProfile}
+        onOpenMyProfile={() => setIsProfilePageOpen(true)}
+        onOpenCirclesOverview={() => {
+          setSelectedOverviewCircle(null);
+          setIsCirclesOverviewOpen(true);
+        }}
+        onOpenConnections={() => {
+          setSelectedDmPartner(null);
+          setIsConnectionsOpen(true);
+        }}
         onRecenter={handleRecenter}
       />
 
-      {/* Modular Smart Clique Suggestion Banner */}
+      {/* Smart Clique Suggestion Banner */}
       <SuggestionBanner
         suggestion={activeSuggestion}
         isCreating={isCreatingCircle}
@@ -546,7 +466,88 @@ export default function SocialMapView() {
         onDismiss={(id) => setSuggestions((prev) => prev.filter((s) => s.id !== id))}
       />
 
-      {/* Slide-up Modal Sheet */}
+      {/* Social Circles Overview & Placeholder Group Chat Screen */}
+      <CirclesOverviewScreen
+        visible={isCirclesOverviewOpen}
+        currentUser={myProfile}
+        allProfiles={computedProfiles}
+        circles={computedCircles}
+        circleMembers={circleMembers}
+        pendingCircleInvites={circleInvites}
+        initialSelectedCircle={selectedOverviewCircle}
+        onRespondCircleInvite={async (invite, accept) => {
+          await respondToCircleInvite(invite, accept);
+          await loadMapData();
+        }}
+        onLeaveCircle={async (circle) => {
+          setCircleMembers((prev) =>
+            prev.filter((cm) => !(cm.circle_id === circle.id && cm.user_id === currentUser.id))
+          );
+          await leaveSocialCircle(circle.id, currentUser.id);
+          await loadMapData();
+        }}
+        onClose={() => setIsCirclesOverviewOpen(false)}
+      />
+
+      {/* Connections Directory & Placeholder DM Screen */}
+      <ConnectionsScreen
+        visible={isConnectionsOpen}
+        currentUser={myProfile}
+        allProfiles={computedProfiles}
+        connections={connections}
+        circles={computedCircles}
+        circleMembers={circleMembers}
+        initialDmPartner={selectedDmPartner}
+        onAcceptConnection={async (requesterId) => {
+          await acceptConnectionInvite(currentUser.id, requesterId);
+          await recalculateNodePositions();
+          await loadMapData();
+        }}
+        onDeclineConnection={async (requesterId) => {
+          await removeOrDeclineConnection(currentUser.id, requesterId);
+          await recalculateNodePositions();
+          await loadMapData();
+        }}
+        onClose={() => setIsConnectionsOpen(false)}
+      />
+
+      {/* Account & Profile Settings Screen */}
+      <ProfileScreen
+        visible={isProfilePageOpen}
+        currentUser={myProfile}
+        allProfiles={computedProfiles}
+        circles={computedCircles}
+        circleMembers={circleMembers}
+        connections={connections}
+        pendingCircleInvites={circleInvites}
+        onSaveProfile={handleSaveProfile}
+        onAcceptConnection={async (requesterId) => {
+          await acceptConnectionInvite(currentUser.id, requesterId);
+          await recalculateNodePositions();
+          await loadMapData();
+        }}
+        onDeclineConnection={async (requesterId) => {
+          await removeOrDeclineConnection(currentUser.id, requesterId);
+          await recalculateNodePositions();
+          await loadMapData();
+        }}
+        onRespondCircleInvite={async (invite, accept) => {
+          await respondToCircleInvite(invite, accept);
+          await loadMapData();
+        }}
+        onCreateCircle={async (circleName, invitedIds) => {
+          await createSocialCircleWithInvites(myProfile, circleName, invitedIds);
+          await loadMapData();
+          Alert.alert('Social Circle Created', `Created "${circleName}"!`);
+        }}
+        onClose={() => setIsProfilePageOpen(false)}
+        onSignOut={() => {
+          setIsProfilePageOpen(false);
+          setCurrentUser(null);
+        }}
+      />
+
+      {/* Slide-up Inspector Modal for Tapped Nodes & Circles */}
       <Modal
         visible={isModalVisible}
         transparent={true}
@@ -565,14 +566,63 @@ export default function SocialMapView() {
           <View style={styles.modalContent}>
             <EntitySheet
               entity={activeEntity}
-              currentUserId={CURRENT_USER_ID}
-              circles={circles}
+              currentUserId={currentUser.id}
+              allProfiles={computedProfiles}
+              circles={computedCircles}
               circleMembers={circleMembers}
               connections={connections}
-              onSaveProfile={handleSaveProfile}
-              onToggleCircleMembership={handleToggleCircleMembership}
-              onToggleConnection={handleToggleConnection}
-              onClose={() => setIsModalVisible(false)}
+              joinRequests={joinRequests}
+              onOpenFullProfile={() => {
+                setIsModalVisible(false);
+                setIsProfilePageOpen(true);
+              }}
+              onOpenCircleDetail={(circle) => {
+                setIsModalVisible(false);
+                setSelectedOverviewCircle(circle);
+                setIsCirclesOverviewOpen(true);
+              }}
+              onOpenDirectMessage={(partner) => {
+                setIsModalVisible(false);
+                setSelectedDmPartner(partner);
+                setIsConnectionsOpen(true);
+              }}
+              onSendConnectionInvite={async (targetId) => {
+                await sendConnectionInvite(currentUser.id, targetId);
+                await loadMapData();
+              }}
+              onAcceptConnectionInvite={async (targetId) => {
+                await acceptConnectionInvite(currentUser.id, targetId);
+                await recalculateNodePositions();
+                await loadMapData();
+              }}
+              onRemoveConnection={async (targetId) => {
+                await removeOrDeclineConnection(currentUser.id, targetId);
+                await recalculateNodePositions();
+                await loadMapData();
+              }}
+              onRequestToJoinCircle={async (circleId) => {
+                await requestToJoinCircle(circleId, currentUser.id);
+                await loadMapData();
+              }}
+              onVoteJoinRequest={async (req, voteYes, memberCount) => {
+                await castJoinRequestVote(req, currentUser.id, voteYes, memberCount);
+                await loadMapData();
+              }}
+              onInviteConnectionToCircle={async (circleId, inviteeId) => {
+                await inviteConnectionToCircle(circleId, currentUser.id, inviteeId);
+                Alert.alert('Invite Sent', 'Sent circle invitation to your connection.');
+                await loadMapData();
+              }}
+              onLeaveCircle={async (circle) => {
+                setIsModalVisible(false);
+                setCircleMembers((prev) =>
+                  prev.filter(
+                    (cm) => !(cm.circle_id === circle.id && cm.user_id === currentUser.id)
+                  )
+                );
+                await leaveSocialCircle(circle.id, currentUser.id);
+                await loadMapData();
+              }}
             />
           </View>
         </KeyboardAvoidingView>

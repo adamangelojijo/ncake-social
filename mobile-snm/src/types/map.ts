@@ -1,4 +1,4 @@
-export const CURRENT_USER_ID = '85137834-6bfa-463f-a3ce-096ef0f323ce';
+export const DEFAULT_DEMO_USER_ID = '85137834-6bfa-463f-a3ce-096ef0f323ce';
 
 export const MIN_ZOOM = 0.35;
 export const MAX_ZOOM = 3.5;
@@ -32,16 +32,37 @@ export interface CircleData {
   center_x: number;
   center_y: number;
   member_count: number;
+  admin_id?: string;
 }
 
 export interface Connection {
+  id?: string;
   user_id_1: string;
   user_id_2: string;
+  status: 'pending' | 'accepted';
+  requester_id?: string;
 }
 
 export interface CircleMember {
   circle_id: string;
   user_id: string;
+}
+
+export interface CircleInvite {
+  id: string;
+  circle_id: string;
+  inviter_id: string;
+  invitee_id: string;
+  status: 'pending' | 'accepted' | 'declined';
+}
+
+export interface CircleJoinRequest {
+  id: string;
+  circle_id: string;
+  requester_id: string;
+  yes_votes: string[];
+  no_votes: string[];
+  status: 'pending' | 'approved' | 'rejected';
 }
 
 export interface CircleSuggestion {
@@ -51,4 +72,38 @@ export interface CircleSuggestion {
   center_x: number;
   center_y: number;
   is_created: boolean;
+}
+
+/**
+ * Determines if a Social Circle is STRONG (every member is mutually connected to every other member)
+ * or WEAK (not all members are connected to each other -> renders as a Dotted Circle).
+ */
+export function checkIsStrongCircle(
+  circleId: string,
+  circleMembers: CircleMember[],
+  connections: Connection[]
+): boolean {
+  const members = circleMembers
+    .filter((cm) => cm.circle_id === circleId)
+    .map((cm) => cm.user_id);
+
+  if (members.length <= 1) return true;
+
+  const acceptedConns = connections.filter((c) => c.status !== 'pending');
+
+  for (let i = 0; i < members.length; i++) {
+    for (let j = i + 1; j < members.length; j++) {
+      const u1 = members[i];
+      const u2 = members[j];
+      const linked = acceptedConns.some(
+        (c) =>
+          (c.user_id_1 === u1 && c.user_id_2 === u2) ||
+          (c.user_id_1 === u2 && c.user_id_2 === u1)
+      );
+      if (!linked) {
+        return false; // Missing link between at least 2 members -> WEAK social circle
+      }
+    }
+  }
+  return true; // Complete mutual graph -> STRONG social circle
 }

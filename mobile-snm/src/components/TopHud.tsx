@@ -8,6 +8,8 @@ interface TopHudProps {
   isMacroView: boolean;
   myProfile?: Profile;
   onOpenMyProfile: () => void;
+  onOpenCirclesOverview: () => void;
+  onOpenConnections: () => void;
   onRecenter: () => void;
 }
 
@@ -17,33 +19,49 @@ export default function TopHud({
   isMacroView,
   myProfile,
   onOpenMyProfile,
+  onOpenCirclesOverview,
+  onOpenConnections,
   onRecenter,
 }: TopHudProps) {
   return (
-    <View style={styles.topBar} pointerEvents="box-none">
-      <View style={styles.debugBox} pointerEvents="none">
-        <Text style={styles.debugText}>
-          Nodes: {nodeCount} | Circles: {circleCount} | {isMacroView ? 'LOD' : 'Detail'}
-        </Text>
+    <View style={styles.topContainer} pointerEvents="box-none">
+      {/* Row 1: Debug Stats + Profile & Recenter */}
+      <View style={styles.topRow} pointerEvents="box-none">
+        <View style={styles.debugBox} pointerEvents="none">
+          <Text style={styles.debugText}>
+            Nodes: {nodeCount} | Circles: {circleCount} | {isMacroView ? 'LOD' : 'Detail'}
+          </Text>
+        </View>
+
+        <View style={styles.rightActions}>
+          <TouchableOpacity style={styles.profileBtn} onPress={onOpenMyProfile}>
+            {myProfile?.avatar_url ? (
+              <Image source={{ uri: myProfile.avatar_url }} style={styles.miniAvatar} />
+            ) : (
+              <View
+                style={[
+                  styles.miniDot,
+                  { backgroundColor: myProfile?.is_online !== false ? '#22c55e' : '#64748b' },
+                ]}
+              />
+            )}
+            <Text style={styles.profileBtnText}>@{myProfile?.username || 'Me'}</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.recenterBtn} onPress={onRecenter}>
+            <Text style={styles.recenterText}>Recenter</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
-      <View style={styles.topRightActions}>
-        <TouchableOpacity style={styles.profileBtn} onPress={onOpenMyProfile}>
-          {myProfile?.avatar_url ? (
-            <Image source={{ uri: myProfile.avatar_url }} style={styles.miniAvatar} />
-          ) : (
-            <View
-              style={[
-                styles.miniDot,
-                { backgroundColor: myProfile?.is_online !== false ? '#22c55e' : '#64748b' },
-              ]}
-            />
-          )}
-          <Text style={styles.profileBtnText}>@{myProfile?.username || 'Me'}</Text>
+      {/* Row 2: Dedicated Navigation Pills for Circles Overview & Connections DM Page */}
+      <View style={styles.navRow} pointerEvents="box-none">
+        <TouchableOpacity style={styles.navPillCircles} onPress={onOpenCirclesOverview}>
+          <Text style={styles.navPillCirclesText}>◎ Social Circles</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.recenterBtn} onPress={onRecenter}>
-          <Text style={styles.recenterText}>Recenter</Text>
+        <TouchableOpacity style={styles.navPillConnections} onPress={onOpenConnections}>
+          <Text style={styles.navPillConnectionsText}>⇄ Connections & DMs</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -51,24 +69,27 @@ export default function TopHud({
 }
 
 const styles = StyleSheet.create({
-  topBar: {
+  topContainer: {
     position: 'absolute',
-    top: 56,
-    left: 16,
-    right: 16,
+    top: 54,
+    left: 14,
+    right: 14,
+    gap: 8,
+  },
+  topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  topRightActions: {
+  rightActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
   debugBox: {
-    backgroundColor: 'rgba(15, 23, 42, 0.88)',
+    backgroundColor: 'rgba(15, 23, 42, 0.9)',
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingVertical: 7,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#334155',
@@ -107,8 +128,8 @@ const styles = StyleSheet.create({
   },
   recenterBtn: {
     backgroundColor: '#1e293b',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#38bdf8',
@@ -117,5 +138,35 @@ const styles = StyleSheet.create({
     color: '#38bdf8',
     fontSize: 12,
     fontWeight: '700',
+  },
+  navRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  navPillCircles: {
+    backgroundColor: 'rgba(15, 23, 42, 0.92)',
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#34d399',
+  },
+  navPillCirclesText: {
+    color: '#34d399',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  navPillConnections: {
+    backgroundColor: 'rgba(15, 23, 42, 0.92)',
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#38bdf8',
+  },
+  navPillConnectionsText: {
+    color: '#38bdf8',
+    fontSize: 12,
+    fontWeight: '800',
   },
 });
