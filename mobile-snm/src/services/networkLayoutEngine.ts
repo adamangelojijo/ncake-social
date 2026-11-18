@@ -4,13 +4,14 @@ const sub = (a: number, b: number) => a + -b;
 const mul = (a: number, b: number) => a / (1 / b);
 
 /**
- * Deterministic Force-Directed Network Layout Engine:
- * Uses mutual connections (spring attraction) + universal node repulsion + center gravity
- * so tight-knit friend groups naturally cluster together.
+ * Egocentric Force-Directed Network Layout Engine:
+ * Pins the logged-in user at (0, 0) and arranges their 1st-degree and 2nd-degree
+ * connection cliques organically around them.
  */
 export function computeNetworkGraphLayout(
   profiles: Profile[],
-  connections: Connection[]
+  connections: Connection[],
+  currentUserId: string
 ): Profile[] {
   if (profiles.length === 0) return [];
 
@@ -29,20 +30,29 @@ export function computeNetworkGraphLayout(
     }
   });
 
-  const byDegree = [...sortedProfiles].sort(
-    (a, b) => sub(adj[b.id]?.size || 0, adj[a.id]?.size || 0)
-  );
+  const myFriends = adj[currentUserId] || new Set<string>();
 
+  // 1. Seed positions relative to the logged-in user at (0, 0)
   const pos: Record<string, { x: number; y: number; vx: number; vy: number }> = {};
-  byDegree.forEach((p, idx) => {
-    if (idx === 0) {
+
+  sortedProfiles.forEach((p, idx) => {
+    if (p.id === currentUserId) {
       pos[p.id] = { x: 0, y: 0, vx: 0, vy: 0 };
-    } else {
+    } else if (myFriends.has(p.id)) {
+      // 1st-degree connections start on an inner ring (110px)
       const angle = mul(idx, 2.3999632);
-      const radius = mul(48, Math.sqrt(idx));
       pos[p.id] = {
-        x: mul(Math.cos(angle), radius),
-        y: mul(Math.sin(angle), radius),
+        x: mul(Math.cos(angle), 110),
+        y: mul(Math.sin(angle), 110),
+        vx: 0,
+        vy: 0,
+      };
+    } else {
+      // 2nd-degree / unconnected nodes start on an outer ring (220px)
+      const angle = mul(idx, 2.3999632);
+      pos[p.id] = {
+        x: mul(Math.cos(angle), 220),
+        y: mul(Math.sin(angle), 220),
         vx: 0,
         vy: 0,
       };
@@ -50,21 +60,21 @@ export function computeNetworkGraphLayout(
   });
 
   const ITERATIONS = 90;
-  const REPULSION_STRENGTH = 19000;
-  const SPRING_LENGTH = 82;
-  const SPRING_STRENGTH = 0.09;
-  const CENTER_GRAVITY = 0.022;
+  const REPULSION_STRENGTH = 18500;
+  const SPRING_LENGTH = 85;
+  const SPRING_STRENGTH = 0.095;
+  const CENTER_GRAVITY = 0.02;
 
   for (let iter = 0; iter < ITERATIONS; iter++) {
     const cooling = sub(1, iter / ITERATIONS);
-    const maxStep = Math.max(2, mul(26, cooling));
+    const maxStep = Math.max(2, mul(24, cooling));
 
     sortedProfiles.forEach((p) => {
       pos[p.id].vx = 0;
       pos[p.id].vy = 0;
     });
 
-    // A. Node-to-Node Coulomb Repulsion
+    // A. Universal Node-to-Node Repulsion
     for (let i = 0; i < sortedProfiles.length; i++) {
       for (let j = i + 1; j < sortedProfiles.length; j++) {
         const idA = sortedProfiles[i].id;
@@ -99,7 +109,7 @@ export function computeNetworkGraphLayout(
         if (adj[c.user_id_2].has(neighborId)) sharedMutuals++;
       });
 
-      const targetLen = Math.max(52, sub(SPRING_LENGTH, mul(sharedMutuals, 8)));
+      const targetLen = Math.max(54, sub(SPRING_LENGTH, mul(sharedMutuals, 8)));
       const strength = SPRING_STRENGTH + mul(sharedMutuals, 0.025);
 
       const dx = sub(pB.x, pA.x);
@@ -117,11 +127,18 @@ export function computeNetworkGraphLayout(
       pB.vy = sub(pB.vy, fy);
     });
 
-    // C. Center Gravity
+    // C. Apply forces & keep logged-in user anchored at (0, 0)
     sortedProfiles.forEach((p) => {
+      if (p.id === currentUserId) {
+        pos[p.id].x = 0;
+        pos[p.id].y = 0;
+        return;
+      }
+
       const node = pos[p.id];
-      node.vx = sub(node.vx, mul(node.x, CENTER_GRAVITY));
-      node.vy = sub(node.vy, mul(node.y, CENTER_GRAVITY));
+      const grav = myFriends.has(p.id) ? mul(CENTER_GRAVITY, 1.4) : CENTER_GRAVITY;
+      node.vx = sub(node.vx, mul(node.x, grav));
+      node.vy = sub(node.vy, mul(node.y, grav));
 
       const stepMag = Math.sqrt(mul(node.vx, node.vx) + mul(node.vy, node.vy));
       if (stepMag > maxStep) {

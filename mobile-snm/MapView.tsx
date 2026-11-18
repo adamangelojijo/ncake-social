@@ -129,16 +129,28 @@ export default function SocialMapView() {
     { scale: scale.value },
   ]);
 
-  // 1. Social Circle Mode Layout (Compact Territories + Laser Tethers + Spotlight)
+  const activeUserId = currentUser?.id || '';
+  const focusedCircleId =
+    activeEntity?.type === 'circle' ? activeEntity.data.id : null;
+
+  // 1. Egocentric Social Circle Mode Layout + Approach 3 Magnet Pull on Tap
   const circleLayout = useMemo(
-    () => computeGraphLayout(circles, circleMembers, profiles, connections),
-    [circles, circleMembers, profiles, connections]
+    () =>
+      computeGraphLayout(
+        circles,
+        circleMembers,
+        profiles,
+        connections,
+        activeUserId,
+        focusedCircleId
+      ),
+    [circles, circleMembers, profiles, connections, activeUserId, focusedCircleId]
   );
 
-  // 2. Force-Directed Node Network Layout (Base Map)
+  // 2. Egocentric Force-Directed Node Network Layout (Base Map)
   const networkProfiles = useMemo(
-    () => computeNetworkGraphLayout(profiles, connections),
-    [profiles, connections]
+    () => computeNetworkGraphLayout(profiles, connections, activeUserId),
+    [profiles, connections, activeUserId]
   );
 
   // Active profiles depend on which map mode is currently selected
@@ -185,8 +197,8 @@ export default function SocialMapView() {
     }
   );
 
-  async function loadMapData(activeUserId?: string) {
-    const uid = activeUserId || currentUser?.id;
+  async function loadMapData(targetUserId?: string) {
+    const uid = targetUserId || currentUser?.id;
     if (!uid) return;
 
     try {

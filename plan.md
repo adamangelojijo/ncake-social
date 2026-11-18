@@ -59,6 +59,7 @@ Let the admin of a circle edit it, like a group bio and profile picture (add pla
 
 # Camera & Map
 i want the dotted concentric circles to slowly spin also i'd like to make the map look more lively like its actual people on the map.
+also whichever user is logged in, i'd like their connections and social circles more apparent
 
 
 
