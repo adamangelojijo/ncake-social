@@ -4,9 +4,10 @@ const sub = (a: number, b: number) => a + -b;
 const mul = (a: number, b: number) => a / (1 / b);
 
 /**
- * Egocentric Force-Directed Network Layout Engine:
- * Pins the logged-in user at (0, 0) and arranges their 1st-degree and 2nd-degree
- * connection cliques organically around them.
+ * Symmetrical Radial Tree Network Layout Engine:
+ * - Root (0, 0): Logged-in user
+ * - Tier 1 (135px): Direct connections spaced evenly around the root
+ * - Tier 2+ (255px+): Branching connections fanned out symmetrically behind their parent
  */
 export function computeNetworkGraphLayout(
   profiles: Profile[],
@@ -15,145 +16,100 @@ export function computeNetworkGraphLayout(
 ): Profile[] {
   if (profiles.length === 0) return [];
 
-  const sortedProfiles = [...profiles].sort((a, b) => a.id.localeCompare(b.id));
   const acceptedConns = connections.filter((c) => c.status !== 'pending');
-
-  const adj: Record<string, Set<string>> = {};
-  sortedProfiles.forEach((p) => {
-    adj[p.id] = new Set();
+  const adj: Record<string, string[]> = {};
+  profiles.forEach((p) => {
+    adj[p.id] = [];
   });
 
   acceptedConns.forEach((c) => {
     if (adj[c.user_id_1] && adj[c.user_id_2]) {
-      adj[c.user_id_1].add(c.user_id_2);
-      adj[c.user_id_2].add(c.user_id_1);
+      if (!adj[c.user_id_1].includes(c.user_id_2)) adj[c.user_id_1].push(c.user_id_2);
+      if (!adj[c.user_id_2].includes(c.user_id_1)) adj[c.user_id_2].push(c.user_id_1);
     }
   });
 
-  const myFriends = adj[currentUserId] || new Set<string>();
+  // Sort adjacency lists deterministically
+  Object.keys(adj).forEach((k) => adj[k].sort());
 
-  // 1. Seed positions relative to the logged-in user at (0, 0)
-  const pos: Record<string, { x: number; y: number; vx: number; vy: number }> = {};
+  // BFS from currentUserId to build a clean spanning tree
+  const depth: Record<string, number> = {};
+  const children: Record<string, string[]> = {};
+  const visited = new Set<string>();
+  const queue: string[] = [];
 
-  sortedProfiles.forEach((p, idx) => {
-    if (p.id === currentUserId) {
-      pos[p.id] = { x: 0, y: 0, vx: 0, vy: 0 };
-    } else if (myFriends.has(p.id)) {
-      // 1st-degree connections start on an inner ring (110px)
-      const angle = mul(idx, 2.3999632);
-      pos[p.id] = {
-        x: mul(Math.cos(angle), 110),
-        y: mul(Math.sin(angle), 110),
-        vx: 0,
-        vy: 0,
-      };
-    } else {
-      // 2nd-degree / unconnected nodes start on an outer ring (220px)
-      const angle = mul(idx, 2.3999632);
-      pos[p.id] = {
-        x: mul(Math.cos(angle), 220),
-        y: mul(Math.sin(angle), 220),
-        vx: 0,
-        vy: 0,
-      };
-    }
-  });
+  if (adj[currentUserId]) {
+    visited.add(currentUserId);
+    depth[currentUserId] = 0;
+    children[currentUserId] = [];
+    queue.push(currentUserId);
+  }
 
-  const ITERATIONS = 90;
-  const REPULSION_STRENGTH = 18500;
-  const SPRING_LENGTH = 85;
-  const SPRING_STRENGTH = 0.095;
-  const CENTER_GRAVITY = 0.02;
-
-  for (let iter = 0; iter < ITERATIONS; iter++) {
-    const cooling = sub(1, iter / ITERATIONS);
-    const maxStep = Math.max(2, mul(24, cooling));
-
-    sortedProfiles.forEach((p) => {
-      pos[p.id].vx = 0;
-      pos[p.id].vy = 0;
-    });
-
-    // A. Universal Node-to-Node Repulsion
-    for (let i = 0; i < sortedProfiles.length; i++) {
-      for (let j = i + 1; j < sortedProfiles.length; j++) {
-        const idA = sortedProfiles[i].id;
-        const idB = sortedProfiles[j].id;
-        const dx = sub(pos[idA].x, pos[idB].x);
-        const dy = sub(pos[idA].y, pos[idB].y);
-        const distSq = Math.max(140, mul(dx, dx) + mul(dy, dy));
-        const dist = Math.sqrt(distSq);
-
-        const areConnected = adj[idA].has(idB);
-        const repFactor = areConnected ? 0.65 : 1.35;
-        const force = mul(REPULSION_STRENGTH / distSq, repFactor);
-
-        const fx = mul(dx / dist, force);
-        const fy = mul(dy / dist, force);
-
-        pos[idA].vx += fx;
-        pos[idA].vy += fy;
-        pos[idB].vx = sub(pos[idB].vx, fx);
-        pos[idB].vy = sub(pos[idB].vy, fy);
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    const neighbors = adj[curr] || [];
+    for (const next of neighbors) {
+      if (!visited.has(next)) {
+        visited.add(next);
+        depth[next] = depth[curr] + 1;
+        if (!children[curr]) children[curr] = [];
+        children[curr].push(next);
+        children[next] = [];
+        queue.push(next);
       }
     }
+  }
 
-    // B. Mutual Connection Spring Attraction
-    acceptedConns.forEach((c) => {
-      const pA = pos[c.user_id_1];
-      const pB = pos[c.user_id_2];
-      if (!pA || !pB) return;
+  const coords: Record<string, { x: number; y: number }> = {};
+  coords[currentUserId] = { x: 0, y: 0 };
 
-      let sharedMutuals = 0;
-      adj[c.user_id_1].forEach((neighborId) => {
-        if (adj[c.user_id_2].has(neighborId)) sharedMutuals++;
-      });
+  const TIER_RADII = [0, 135, 255, 365];
 
-      const targetLen = Math.max(54, sub(SPRING_LENGTH, mul(sharedMutuals, 8)));
-      const strength = SPRING_STRENGTH + mul(sharedMutuals, 0.025);
+  // Recursively place each subtree symmetrically within its allocated angular wedge
+  function layoutSubtree(nodeId: string, startAngle: number, endAngle: number, level: number) {
+    const kids = children[nodeId] || [];
+    if (kids.length === 0) return;
 
-      const dx = sub(pB.x, pA.x);
-      const dy = sub(pB.y, pA.y);
-      const dist = Math.max(1, Math.sqrt(mul(dx, dx) + mul(dy, dy)));
-      const displacement = sub(dist, targetLen);
-      const force = mul(displacement, strength);
+    const radius = TIER_RADII[level] || 365 + Math.imul(sub(level, 3), 95);
+    const totalSpan = sub(endAngle, startAngle);
+    const step = totalSpan / kids.length;
 
-      const fx = mul(dx / dist, force);
-      const fy = mul(dy / dist, force);
+    kids.forEach((kidId, idx) => {
+      const wedgeStart = startAngle + mul(idx, step);
+      const wedgeEnd = wedgeStart + step;
+      const midAngle = (wedgeStart + wedgeEnd) / 2;
 
-      pA.vx += fx;
-      pA.vy += fy;
-      pB.vx = sub(pB.vx, fx);
-      pB.vy = sub(pB.vy, fy);
-    });
+      coords[kidId] = {
+        x: Math.round(mul(Math.cos(midAngle), radius)),
+        y: Math.round(mul(Math.sin(midAngle), radius)),
+      };
 
-    // C. Apply forces & keep logged-in user anchored at (0, 0)
-    sortedProfiles.forEach((p) => {
-      if (p.id === currentUserId) {
-        pos[p.id].x = 0;
-        pos[p.id].y = 0;
-        return;
-      }
-
-      const node = pos[p.id];
-      const grav = myFriends.has(p.id) ? mul(CENTER_GRAVITY, 1.4) : CENTER_GRAVITY;
-      node.vx = sub(node.vx, mul(node.x, grav));
-      node.vy = sub(node.vy, mul(node.y, grav));
-
-      const stepMag = Math.sqrt(mul(node.vx, node.vx) + mul(node.vy, node.vy));
-      if (stepMag > maxStep) {
-        node.x += mul(node.vx / stepMag, maxStep);
-        node.y += mul(node.vy / stepMag, maxStep);
-      } else {
-        node.x += node.vx;
-        node.y += node.vy;
-      }
+      // Sub-branches fan out neatly inside their parent's wedge (with slight padding)
+      const pad = mul(step, 0.08);
+      layoutSubtree(kidId, wedgeStart + pad, sub(wedgeEnd, pad), level + 1);
     });
   }
 
+  // Spread direct connections evenly around 360 degrees starting from top (-PI/2)
+  const rootStart = sub(0, Math.PI / 2);
+  layoutSubtree(currentUserId, rootStart, rootStart + mul(2, Math.PI), 1);
+
+  // Place completely disconnected nodes evenly on the outer perimeter
+  const disconnected = profiles
+    .filter((p) => !visited.has(p.id))
+    .sort((a, b) => a.id.localeCompare(b.id));
+
+  disconnected.forEach((p, idx) => {
+    const angle = mul(idx, (2 * Math.PI) / Math.max(1, disconnected.length));
+    coords[p.id] = {
+      x: Math.round(mul(Math.cos(angle), 470)),
+      y: Math.round(mul(Math.sin(angle), 470)),
+    };
+  });
+
   return profiles.map((p) => ({
     ...p,
-    x: Math.round(pos[p.id]?.x || 0),
-    y: Math.round(pos[p.id]?.y || 0),
+    x: coords[p.id]?.x ?? 0,
+    y: coords[p.id]?.y ?? 0,
   }));
 }

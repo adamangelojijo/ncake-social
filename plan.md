@@ -51,15 +51,40 @@ lets do a combination of a few of the ideas, let the base map just be a node map
 # issue
 a lot of people will be in multiple circles, not just one. how do we tackle this issue? will this mean there will be no node in their respective social circles
 
+
+
+
+# Chat feature
+Lets implement the chat feature
+
+
 # Profile & Circle management
 have the option to add a status thatll pop up above the node like a small thinking bubble whenever you zoom into the node or tap the node
-Let the admin of a circle edit it, like a group bio and profile picture (add placeholders for now)
-
-
-
+the admin of a circle can edit it, like a group bio and profile picture (add placeholders for now)
 # Camera & Map
 i want the dotted concentric circles to slowly spin also i'd like to make the map look more lively like its actual people on the map.
 also whichever user is logged in, i'd like their connections and social circles more apparent
+also i want there to be a crosshair that acts as whatever the camera is aiming at, and it can lock onto nodes and circles, whenever this crosshair hovers over and locks onto a node, instead of the panel that opens up from the bottom, make a floating panel. lets start using the floating panel whenever we check other nodes.
+in the node network dont make it randomly clustered in random coordinates, let it be neat and symmetrical with direct connections spread out evenly around the user. let it be almost like a tree
+# Privacy
+Lets make an option to go anonymous, no one else can see who you are on the map but can still see you on the map, and for social circles lets make anonynous nodes that are in multiple circles be clone nodes, for example if person A is in circle A and B, person A decides to go anonymous. circle A and B will have one anonymous node each.
+# Bugs
+logged in as nexus connector i can see the sent connection requests by adam_dev, let it be so that no other user can see other peoples sent requests except their own
+
+
+
+# CURRENT
+# Crosshair
+i just want the crosshair to be a simple very small dot, also i want the lock in to snap onto the center of the node and immediately as soon as the user moves the camera, lower the selection panel (floating panel). add a little resistance when trying to unlock the camera that snapped to a node
+# Bugs
+accepting a connection doesnt work
+i have disconnected all of the rogue syndicate from the network, let everyone that is disconnected from rogue_one's network be pushed little far and greyed out, make it a rule that every far off not connected network is smaller and greyed out. only if someone from that disconnected network sends me a connection request, i will only be able to see that node thats not greyed out. 
+
+# to fix
+increase the size of the map and remove the LOD view.
+
+# bugs
+i can edit circles that i'm not even in, also i cant request to join circles on the mapview
 
 
 

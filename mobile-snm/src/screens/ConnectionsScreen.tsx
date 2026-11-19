@@ -6,10 +6,15 @@ import {
   StyleSheet,
   ScrollView,
   Modal,
-  TextInput,
 } from 'react-native';
 import { Profile, Connection, CircleMember } from '../types/map';
 import { ComputedCircle } from '../services/circleEngine';
+import ChatThread, { ChatMessage } from '../components/ChatThread';
+import {
+  fetchDirectMessages,
+  sendDirectMessage,
+  subscribeToDirectMessages,
+} from '../../api';
 
 interface ConnectionsScreenProps {
   visible: boolean;
@@ -37,7 +42,8 @@ export default function ConnectionsScreen({
   onClose,
 }: ConnectionsScreenProps) {
   const [dmPartner, setDmPartner] = useState<Profile | null>(null);
-  const [draftDm, setDraftDm] = useState('');
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [isLoadingDm, setIsLoadingDm] = useState(false);
 
   useEffect(() => {
     if (initialDmPartner) {
@@ -46,6 +52,42 @@ export default function ConnectionsScreen({
       setDmPartner(null);
     }
   }, [initialDmPartner, visible]);
+
+  // Fetch DM history & subscribe to Realtime when a partner is selected
+  useEffect(() => {
+    if (!visible || !dmPartner?.id) {
+      setMessages([]);
+      return;
+    }
+
+    let isMounted = true;
+    setIsLoadingDm(true);
+
+    fetchDirectMessages(currentUser.id, dmPartner.id)
+      .then((data) => {
+        if (isMounted) setMessages(data);
+      })
+      .catch((err) => console.error('DM load error:', err))
+      .finally(() => {
+        if (isMounted) setIsLoadingDm(false);
+      });
+
+    const sub = subscribeToDirectMessages(
+      currentUser.id,
+      dmPartner.id,
+      (newMsg: ChatMessage) => {
+        if (!isMounted) return;
+        setMessages((prev) =>
+          prev.some((m) => m.id === newMsg.id) ? prev : [...prev, newMsg]
+        );
+      }
+    );
+
+    return () => {
+      isMounted = false;
+      sub.unsubscribe();
+    };
+  }, [visible, dmPartner?.id, currentUser.id]);
 
   const profileMap: Record<string, Profile> = {};
   allProfiles.forEach((p) => {
@@ -72,7 +114,6 @@ export default function ConnectionsScreen({
       c.requester_id !== currentUser.id
   );
 
-  // --- DIRECT MESSAGE (DM) PLACEHOLDER CHAT SCREEN ---
   if (dmPartner) {
     return (
       <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -98,51 +139,27 @@ export default function ConnectionsScreen({
             </TouchableOpacity>
           </View>
 
-          <View style={styles.chatContainer}>
-            <ScrollView contentContainerStyle={styles.chatHistory}>
-              <View style={styles.placeholderBanner}>
-                <Text style={styles.placeholderBadge}>
-                  PHASE 4 PLACEHOLDER • DIRECT MESSAGE
-                </Text>
-                <Text style={styles.placeholderTitle}>
-                  Direct Chat with @{dmPartner.username}
-                </Text>
-                <Text style={styles.placeholderSub}>
-                  End-to-end direct messaging between mutual connections will be wired up in
-                  Phase 4.
-                </Text>
-              </View>
-
-              <View style={styles.mockBubble}>
-                <Text style={styles.mockSender}>@{dmPartner.username}</Text>
-                <Text style={styles.mockText}>
-                  Hey @{currentUser.username}! Great connecting with you on the map.
-                </Text>
-              </View>
-            </ScrollView>
-
-            <View style={styles.chatInputBar}>
-              <TextInput
-                style={styles.chatInput}
-                value={draftDm}
-                onChangeText={setDraftDm}
-                placeholder={`Message @${dmPartner.username} (Phase 4)...`}
-                placeholderTextColor="#64748b"
-              />
-              <TouchableOpacity
-                style={styles.sendBtn}
-                onPress={() => setDraftDm('')}
-              >
-                <Text style={styles.sendBtnText}>Send</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+          <ChatThread
+            messages={messages}
+            currentUserId={currentUser.id}
+            profileMap={profileMap}
+            accentColor="#38bdf8"
+            placeholder={`Message @${dmPartner.username}...`}
+            emptyTitle={`Direct Chat with @${dmPartner.username}`}
+            emptySubtitle="Say hello to start your conversation."
+            isLoading={isLoadingDm}
+            onSend={async (text) => {
+              const sent = await sendDirectMessage(currentUser.id, dmPartner.id, text);
+              setMessages((prev) =>
+                prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]
+              );
+            }}
+          />
         </View>
       </Modal>
     );
   }
 
-  // --- CONNECTIONS DIRECTORY LIST ---
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container}>
@@ -222,7 +239,6 @@ export default function ConnectionsScreen({
                       {friend.bio || 'Exploring the spatial network.'}
                     </Text>
 
-                    {/* Color-coded badges for circles this connection belongs to */}
                     {friendCircles.length > 0 && (
                       <View style={styles.miniTagRow}>
                         {friendCircles.map((c) => (
@@ -424,89 +440,6 @@ const styles = StyleSheet.create({
     color: '#090d16',
     fontWeight: '800',
     fontSize: 12,
-  },
-  chatContainer: {
-    flex: 1,
-    justifyContent: 'space-between',
-  },
-  chatHistory: {
-    padding: 16,
-    gap: 12,
-  },
-  placeholderBanner: {
-    backgroundColor: '#0f172a',
-    padding: 18,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#38bdf8',
-    marginBottom: 8,
-  },
-  placeholderBadge: {
-    color: '#38bdf8',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-  },
-  placeholderTitle: {
-    color: '#f8fafc',
-    fontSize: 18,
-    fontWeight: '800',
-    marginTop: 4,
-  },
-  placeholderSub: {
-    color: '#94a3b8',
-    fontSize: 13,
-    lineHeight: 19,
-    marginTop: 4,
-  },
-  mockBubble: {
-    backgroundColor: '#0f172a',
-    padding: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    alignSelf: 'flex-start',
-    maxWidth: '85%',
-  },
-  mockSender: {
-    color: '#38bdf8',
-    fontSize: 11,
-    fontWeight: '800',
-    marginBottom: 3,
-  },
-  mockText: {
-    color: '#e2e8f0',
-    fontSize: 13,
-  },
-  chatInputBar: {
-    flexDirection: 'row',
-    padding: 12,
-    paddingBottom: 28,
-    backgroundColor: '#0f172a',
-    borderTopWidth: 1,
-    borderTopColor: '#1e293b',
-    gap: 10,
-  },
-  chatInput: {
-    flex: 1,
-    backgroundColor: '#1e293b',
-    color: '#f8fafc',
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 10,
-    fontSize: 14,
-  },
-  sendBtn: {
-    backgroundColor: '#38bdf8',
-    paddingHorizontal: 18,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderRadius: 10,
-  },
-  sendBtnText: {
-    color: '#090d16',
-    fontWeight: '800',
-    fontSize: 13,
   },
   emptyCard: {
     backgroundColor: '#0f172a',

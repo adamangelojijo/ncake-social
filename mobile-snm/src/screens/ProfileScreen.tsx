@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -33,9 +33,11 @@ interface ProfileScreenProps {
   onSaveProfile: (updates: {
     username: string;
     bio: string;
+    status_text: string;
     avatar_color: string;
     avatar_url?: string;
     is_online: boolean;
+    is_anonymous: boolean;
   }) => Promise<void>;
   onAcceptConnection: (requesterId: string) => Promise<void>;
   onDeclineConnection: (requesterId: string) => Promise<void>;
@@ -63,9 +65,11 @@ export default function ProfileScreen({
 }: ProfileScreenProps) {
   const [username, setUsername] = useState(currentUser.username);
   const [bio, setBio] = useState(currentUser.bio || '');
+  const [statusText, setStatusText] = useState(currentUser.status_text || '');
   const [avatarColor, setAvatarColor] = useState(currentUser.avatar_color || '#38bdf8');
   const [avatarUrl, setAvatarUrl] = useState<string | undefined>(currentUser.avatar_url);
   const [isOnline, setIsOnline] = useState(currentUser.is_online !== false);
+  const [isAnonymous, setIsAnonymous] = useState(Boolean(currentUser.is_anonymous));
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -73,6 +77,17 @@ export default function ProfileScreen({
   const [newCircleName, setNewCircleName] = useState('');
   const [selectedInvitees, setSelectedInvitees] = useState<string[]>([]);
   const [isCreatingCircle, setIsCreatingCircle] = useState(false);
+
+  // Sync form fields whenever the logged-in user changes or the modal opens
+  useEffect(() => {
+    setUsername(currentUser.username);
+    setBio(currentUser.bio || '');
+    setStatusText(currentUser.status_text || '');
+    setAvatarColor(currentUser.avatar_color || '#38bdf8');
+    setAvatarUrl(currentUser.avatar_url);
+    setIsOnline(currentUser.is_online !== false);
+    setIsAnonymous(Boolean(currentUser.is_anonymous));
+  }, [currentUser.id, visible]);
 
   const profileLookup: Record<string, Profile> = {};
   allProfiles.forEach((p) => {
@@ -93,7 +108,7 @@ export default function ProfileScreen({
     })
     .filter(Boolean);
 
-  // 2. Incoming Pending Connection Invites
+  // 2. Incoming Pending Connection Invites (strictly for currentUser)
   const incomingConnectionInvites = connections.filter(
     (c) =>
       c.status === 'pending' &&
@@ -124,9 +139,11 @@ export default function ProfileScreen({
       await onSaveProfile({
         username: username.trim(),
         bio: bio.trim(),
+        status_text: statusText.trim(),
         avatar_color: avatarColor,
         avatar_url: avatarUrl,
         is_online: isOnline,
+        is_anonymous: isAnonymous,
       });
     } finally {
       setIsSaving(false);
@@ -222,6 +239,16 @@ export default function ProfileScreen({
               placeholderTextColor="#64748b"
             />
 
+            <Text style={styles.label}>Thinking Bubble Status</Text>
+            <TextInput
+              style={styles.input}
+              value={statusText}
+              onChangeText={setStatusText}
+              placeholder="What's on your mind? (pops up on map)"
+              placeholderTextColor="#64748b"
+              maxLength={60}
+            />
+
             <Text style={styles.label}>Node Accent Color</Text>
             <View style={styles.swatchRow}>
               {AVATAR_COLORS.map((color) => (
@@ -243,6 +270,20 @@ export default function ProfileScreen({
                 value={isOnline}
                 onValueChange={setIsOnline}
                 trackColor={{ false: '#334155', true: '#22c55e' }}
+              />
+            </View>
+
+            <View style={styles.onlineRow}>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={styles.onlineLabel}>Go Anonymous on Map</Text>
+                <Text style={styles.privacyHint}>
+                  Hides your identity and creates separate anonymous clones inside each social circle.
+                </Text>
+              </View>
+              <Switch
+                value={isAnonymous}
+                onValueChange={setIsAnonymous}
+                trackColor={{ false: '#334155', true: '#a855f7' }}
               />
             </View>
 
@@ -569,7 +610,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 16,
+    marginTop: 14,
     backgroundColor: '#1e293b',
     padding: 12,
     borderRadius: 10,
@@ -578,6 +619,12 @@ const styles = StyleSheet.create({
     color: '#f8fafc',
     fontSize: 13,
     fontWeight: '600',
+  },
+  privacyHint: {
+    color: '#94a3b8',
+    fontSize: 11,
+    marginTop: 3,
+    lineHeight: 15,
   },
   saveBtn: {
     paddingVertical: 13,

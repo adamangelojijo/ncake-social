@@ -5,7 +5,6 @@ import { Profile } from '../types/map';
 interface TopHudProps {
   nodeCount: number;
   circleCount: number;
-  isMacroView: boolean;
   mapMode: 'network' | 'circles';
   myProfile?: Profile;
   onToggleMapMode: (mode: 'network' | 'circles') => void;
@@ -18,7 +17,6 @@ interface TopHudProps {
 export default function TopHud({
   nodeCount,
   circleCount,
-  isMacroView,
   mapMode,
   myProfile,
   onToggleMapMode,
@@ -33,7 +31,7 @@ export default function TopHud({
       <View style={styles.topRow} pointerEvents="box-none">
         <View style={styles.debugBox} pointerEvents="none">
           <Text style={styles.debugText}>
-            Nodes: {nodeCount} | Circles: {circleCount} | {isMacroView ? 'LOD' : 'Detail'}
+            Nodes: {nodeCount} | Circles: {circleCount}
           </Text>
         </View>
 

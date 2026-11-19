@@ -1,8 +1,8 @@
 export const DEFAULT_DEMO_USER_ID = '85137834-6bfa-463f-a3ce-096ef0f323ce';
 
-export const MIN_ZOOM = 0.35;
+export const MIN_ZOOM = 0.2;
 export const MAX_ZOOM = 3.5;
-export const WORLD_BOUND = 900;
+export const WORLD_BOUND = 2400;
 
 export const NEON_PALETTE = [
   '#818cf8', // Neon Indigo
@@ -21,6 +21,10 @@ export interface Profile {
   avatar_url?: string;
   avatar_color?: string;
   bio?: string;
+  status_text?: string;
+  is_anonymous?: boolean;
+  is_clone?: boolean;        // True for anonymous clone nodes inside Social Circles
+  original_user_id?: string; // Tracks source user internally (never shown to others)
   x: number;
   y: number;
   is_online?: boolean;
@@ -29,6 +33,8 @@ export interface Profile {
 export interface CircleData {
   id: string;
   name: string;
+  bio?: string;
+  avatar_url?: string;
   center_x: number;
   center_y: number;
   member_count: number;

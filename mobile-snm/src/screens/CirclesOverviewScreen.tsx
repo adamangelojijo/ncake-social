@@ -6,10 +6,15 @@ import {
   StyleSheet,
   ScrollView,
   Modal,
-  TextInput,
 } from 'react-native';
 import { Profile, CircleMember, CircleInvite } from '../types/map';
 import { ComputedCircle } from '../services/circleEngine';
+import ChatThread, { ChatMessage } from '../components/ChatThread';
+import {
+  fetchCircleMessages,
+  sendCircleMessage,
+  subscribeToCircleMessages,
+} from '../../api';
 
 interface CirclesOverviewScreenProps {
   visible: boolean;
@@ -38,7 +43,8 @@ export default function CirclesOverviewScreen({
 }: CirclesOverviewScreenProps) {
   const [selectedCircleId, setSelectedCircleId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'chat' | 'members'>('chat');
-  const [draftMessage, setDraftMessage] = useState('');
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [isLoadingChat, setIsLoadingChat] = useState(false);
 
   useEffect(() => {
     if (initialSelectedCircle) {
@@ -48,6 +54,38 @@ export default function CirclesOverviewScreen({
       setSelectedCircleId(null);
     }
   }, [initialSelectedCircle, visible]);
+
+  // Fetch history & subscribe to Realtime when a circle is opened
+  useEffect(() => {
+    if (!visible || !selectedCircleId) {
+      setMessages([]);
+      return;
+    }
+
+    let isMounted = true;
+    setIsLoadingChat(true);
+
+    fetchCircleMessages(selectedCircleId)
+      .then((data) => {
+        if (isMounted) setMessages(data);
+      })
+      .catch((err) => console.error('Circle chat load error:', err))
+      .finally(() => {
+        if (isMounted) setIsLoadingChat(false);
+      });
+
+    const sub = subscribeToCircleMessages(selectedCircleId, (newMsg: ChatMessage) => {
+      if (!isMounted) return;
+      setMessages((prev) =>
+        prev.some((m) => m.id === newMsg.id) ? prev : [...prev, newMsg]
+      );
+    });
+
+    return () => {
+      isMounted = false;
+      sub.unsubscribe();
+    };
+  }, [visible, selectedCircleId]);
 
   const profileMap: Record<string, Profile> = {};
   allProfiles.forEach((p) => {
@@ -61,7 +99,6 @@ export default function CirclesOverviewScreen({
 
   const activeCircle = circles.find((c) => c.id === selectedCircleId) || null;
 
-  // --- DETAIL VIEW FOR A SELECTED SOCIAL CIRCLE (MEMBERS + PLACEHOLDER GROUP CHAT) ---
   if (activeCircle) {
     const members = circleMembers
       .filter((cm) => cm.circle_id === activeCircle.id)
@@ -89,12 +126,14 @@ export default function CirclesOverviewScreen({
             </TouchableOpacity>
           </View>
 
-          {/* Sub-navigation Tabs: Group Chat vs. Members */}
           <View style={styles.tabRow}>
             <TouchableOpacity
               style={[
                 styles.tabBtn,
-                activeTab === 'chat' && { borderBottomColor: activeCircle.color, borderBottomWidth: 2.5 },
+                activeTab === 'chat' && {
+                  borderBottomColor: activeCircle.color,
+                  borderBottomWidth: 2.5,
+                },
               ]}
               onPress={() => setActiveTab('chat')}
             >
@@ -111,7 +150,10 @@ export default function CirclesOverviewScreen({
             <TouchableOpacity
               style={[
                 styles.tabBtn,
-                activeTab === 'members' && { borderBottomColor: activeCircle.color, borderBottomWidth: 2.5 },
+                activeTab === 'members' && {
+                  borderBottomColor: activeCircle.color,
+                  borderBottomWidth: 2.5,
+                },
               ]}
               onPress={() => setActiveTab('members')}
             >
@@ -127,51 +169,22 @@ export default function CirclesOverviewScreen({
           </View>
 
           {activeTab === 'chat' ? (
-            <View style={styles.chatContainer}>
-              <ScrollView contentContainerStyle={styles.chatHistory}>
-                <View style={styles.placeholderBanner}>
-                  <Text style={[styles.placeholderBadge, { color: activeCircle.color }]}>
-                    PHASE 4 PLACEHOLDER • GROUP CHAT
-                  </Text>
-                  <Text style={styles.placeholderTitle}>
-                    Welcome to {activeCircle.name}
-                  </Text>
-                  <Text style={styles.placeholderSub}>
-                    Real-time group messaging and majority-vote polls for {members.length}{' '}
-                    members will stream here in Phase 4.
-                  </Text>
-                </View>
-
-                {members.slice(0, 2).map((m, idx) => (
-                  <View key={m.id} style={styles.mockBubble}>
-                    <Text style={[styles.mockSender, { color: activeCircle.color }]}>
-                      @{m.username}
-                    </Text>
-                    <Text style={styles.mockText}>
-                      {idx === 0
-                        ? `Hey everyone! Glad we formed ${activeCircle.name}.`
-                        : 'Excited to collaborate in this circle!'}
-                    </Text>
-                  </View>
-                ))}
-              </ScrollView>
-
-              <View style={styles.chatInputBar}>
-                <TextInput
-                  style={styles.chatInput}
-                  value={draftMessage}
-                  onChangeText={setDraftMessage}
-                  placeholder={`Message ${activeCircle.name} (Phase 4)...`}
-                  placeholderTextColor="#64748b"
-                />
-                <TouchableOpacity
-                  style={[styles.sendBtn, { backgroundColor: activeCircle.color }]}
-                  onPress={() => setDraftMessage('')}
-                >
-                  <Text style={styles.sendBtnText}>Send</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
+            <ChatThread
+              messages={messages}
+              currentUserId={currentUser.id}
+              profileMap={profileMap}
+              accentColor={activeCircle.color}
+              placeholder={`Message ${activeCircle.name}...`}
+              emptyTitle={`Welcome to ${activeCircle.name}`}
+              emptySubtitle={`Send the first message to all ${members.length} members.`}
+              isLoading={isLoadingChat}
+              onSend={async (text) => {
+                const sent = await sendCircleMessage(activeCircle.id, currentUser.id, text);
+                setMessages((prev) =>
+                  prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]
+                );
+              }}
+            />
           ) : (
             <ScrollView contentContainerStyle={styles.scrollContent}>
               {members.map((member) => {
@@ -189,8 +202,7 @@ export default function CirclesOverviewScreen({
                     />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.memberName}>
-                        @{member.username}{' '}
-                        {member.id === currentUser.id ? '(You)' : ''}
+                        @{member.username} {member.id === currentUser.id ? '(You)' : ''}
                       </Text>
                       <Text style={styles.memberBio}>
                         {member.bio || 'Exploring the spatial network.'}
@@ -221,7 +233,6 @@ export default function CirclesOverviewScreen({
     );
   }
 
-  // --- OVERVIEW LIST OF ALL CURRENT SOCIAL CIRCLES ---
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container}>
@@ -453,86 +464,6 @@ const styles = StyleSheet.create({
     color: '#cbd5e1',
     fontSize: 12,
     fontWeight: '700',
-  },
-  chatContainer: {
-    flex: 1,
-    justifyContent: 'space-between',
-  },
-  chatHistory: {
-    padding: 16,
-    gap: 12,
-  },
-  placeholderBanner: {
-    backgroundColor: '#0f172a',
-    padding: 18,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    marginBottom: 8,
-  },
-  placeholderBadge: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-  },
-  placeholderTitle: {
-    color: '#f8fafc',
-    fontSize: 18,
-    fontWeight: '800',
-    marginTop: 4,
-  },
-  placeholderSub: {
-    color: '#94a3b8',
-    fontSize: 13,
-    lineHeight: 19,
-    marginTop: 4,
-  },
-  mockBubble: {
-    backgroundColor: '#0f172a',
-    padding: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    alignSelf: 'flex-start',
-    maxWidth: '85%',
-  },
-  mockSender: {
-    fontSize: 11,
-    fontWeight: '800',
-    marginBottom: 3,
-  },
-  mockText: {
-    color: '#e2e8f0',
-    fontSize: 13,
-  },
-  chatInputBar: {
-    flexDirection: 'row',
-    padding: 12,
-    paddingBottom: 28,
-    backgroundColor: '#0f172a',
-    borderTopWidth: 1,
-    borderTopColor: '#1e293b',
-    gap: 10,
-  },
-  chatInput: {
-    flex: 1,
-    backgroundColor: '#1e293b',
-    color: '#f8fafc',
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 10,
-    fontSize: 14,
-  },
-  sendBtn: {
-    paddingHorizontal: 18,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderRadius: 10,
-  },
-  sendBtnText: {
-    color: '#090d16',
-    fontWeight: '800',
-    fontSize: 13,
   },
   memberCard: {
     flexDirection: 'row',

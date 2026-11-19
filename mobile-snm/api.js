@@ -78,7 +78,7 @@ export async function signInOrCreateAccount({ email, password, username, isSignU
 export async function fetchVisibleProfiles(minX, maxX, minY, maxY) {
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, username, avatar_url, avatar_color, bio, x, y, is_online')
+    .select('id, username, avatar_url, avatar_color, bio, status_text, is_anonymous, x, y, is_online')
     .gte('x', minX)
     .lte('x', maxX)
     .gte('y', minY)
@@ -91,10 +91,22 @@ export async function fetchVisibleProfiles(minX, maxX, minY, maxY) {
 export async function fetchCircles() {
   const { data, error } = await supabase
     .from('circles')
-    .select('id, name, center_x, center_y, member_count, admin_id');
+    .select('id, name, bio, avatar_url, center_x, center_y, member_count, admin_id');
 
   if (error) throw error;
   return data || [];
+}
+
+export async function updateCircleDetails(circleId, updates) {
+  const { data, error } = await supabase
+    .from('circles')
+    .update(updates)
+    .eq('id', circleId)
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data;
 }
 
 export async function fetchConnections() {
@@ -167,13 +179,21 @@ export async function sendConnectionInvite(requesterId, targetUserId) {
 }
 
 export async function acceptConnectionInvite(userId1, userId2) {
-  const { error } = await supabase
-    .from('connections')
-    .update({ status: 'accepted' })
-    .or(
-      `and(${connCol1}.eq.${userId1},${connCol2}.eq.${userId2}),and(${connCol1}.eq.${userId2},${connCol2}.eq.${userId1})`
-    );
-  if (error) throw error;
+  const [res1, res2] = await Promise.all([
+    supabase
+      .from('connections')
+      .update({ status: 'accepted' })
+      .eq(connCol1, userId1)
+      .eq(connCol2, userId2),
+    supabase
+      .from('connections')
+      .update({ status: 'accepted' })
+      .eq(connCol1, userId2)
+      .eq(connCol2, userId1),
+  ]);
+
+  if (res1.error) throw res1.error;
+  if (res2.error) throw res2.error;
 }
 
 export async function removeOrDeclineConnection(userId1, userId2) {
@@ -550,6 +570,96 @@ export function subscribeToCircles(onCircleChange) {
       'postgres_changes',
       { event: '*', schema: 'public', table: 'circles' },
       (payload) => onCircleChange(payload)
+    )
+    .subscribe();
+}
+
+// --- 8. REAL-TIME GROUP CHAT & DIRECT MESSAGING (PHASE 4) ---
+
+export async function fetchCircleMessages(circleId) {
+  const { data, error } = await supabase
+    .from('circle_messages')
+    .select('*')
+    .eq('circle_id', circleId)
+    .order('created_at', { ascending: true })
+    .limit(100);
+
+  if (error) throw error;
+  return data || [];
+}
+
+export async function sendCircleMessage(circleId, senderId, content) {
+  const { data, error } = await supabase
+    .from('circle_messages')
+    .insert([{ circle_id: circleId, sender_id: senderId, content: content.trim() }])
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
+export function subscribeToCircleMessages(circleId, onNewMessage) {
+  return supabase
+    .channel(`circle_chat:${circleId}`)
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'circle_messages',
+        filter: `circle_id=eq.${circleId}`,
+      },
+      (payload) => onNewMessage(payload.new)
+    )
+    .subscribe();
+}
+
+export async function fetchDirectMessages(userId1, userId2) {
+  const { data, error } = await supabase
+    .from('direct_messages')
+    .select('*')
+    .or(
+      `and(sender_id.eq.${userId1},receiver_id.eq.${userId2}),and(sender_id.eq.${userId2},receiver_id.eq.${userId1})`
+    )
+    .order('created_at', { ascending: true })
+    .limit(100);
+
+  if (error) throw error;
+  return data || [];
+}
+
+export async function sendDirectMessage(senderId, receiverId, content) {
+  const { data, error } = await supabase
+    .from('direct_messages')
+    .insert([{ sender_id: senderId, receiver_id: receiverId, content: content.trim() }])
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
+export function subscribeToDirectMessages(userId1, userId2, onNewMessage) {
+  const channelKey = [userId1, userId2].sort().join('_');
+  return supabase
+    .channel(`dm_chat:${channelKey}`)
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'direct_messages',
+      },
+      (payload) => {
+        const msg = payload.new;
+        const isBetweenPair =
+          (msg.sender_id === userId1 && msg.receiver_id === userId2) ||
+          (msg.sender_id === userId2 && msg.receiver_id === userId1);
+        if (isBetweenPair) {
+          onNewMessage(msg);
+        }
+      }
     )
     .subscribe();
 }

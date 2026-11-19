@@ -53,13 +53,15 @@ export function computeGraphLayout(
   currentUserId: string,
   focusedCircleId: string | null = null
 ): GraphLayoutResult {
-  const profileIds = new Set(profiles.map((p) => p.id));
+  const profileMapRaw: Record<string, Profile> = {};
+  profiles.forEach((p) => {
+    profileMapRaw[p.id] = p;
+  });
 
-  // 1. Filter to active circles with >= 1 valid member
   const validCircles: { circle: CircleData; memberIds: string[] }[] = [];
   circles.forEach((c) => {
     const mIds = circleMembers
-      .filter((cm) => cm.circle_id === c.id && profileIds.has(cm.user_id))
+      .filter((cm) => cm.circle_id === c.id && profileMapRaw[cm.user_id])
       .map((cm) => cm.user_id);
 
     if (mIds.length > 0) {
@@ -69,7 +71,6 @@ export function computeGraphLayout(
 
   validCircles.sort((a, b) => a.circle.id.localeCompare(b.circle.id));
 
-  // 2. Split circles into MY Circles (Inner Orbit) vs. OTHER Circles (Outer Orbit)
   const myCircles = validCircles.filter((vc) => vc.memberIds.includes(currentUserId));
   const otherCircles = validCircles.filter((vc) => !vc.memberIds.includes(currentUserId));
 
@@ -82,7 +83,6 @@ export function computeGraphLayout(
   const OUTER_ORBIT = 305;
 
   myCircles.forEach((vc, idx) => {
-    // If it's a 1-person solo circle owned by currentUser, anchor at (0,0)
     if (vc.memberIds.length === 1 && vc.memberIds[0] === currentUserId) {
       circleAnchors[vc.circle.id] = {
         x: 0,
@@ -115,7 +115,6 @@ export function computeGraphLayout(
     };
   });
 
-  // 3. Map each user to all circles they belong to
   const userCirclesMap: Record<string, string[]> = {};
   validCircles.forEach((vc) => {
     vc.memberIds.forEach((uid) => {
@@ -124,19 +123,13 @@ export function computeGraphLayout(
     });
   });
 
-  // 4. Determine where each user node physically sits:
-  //    - If focusedCircleId is active and the user is a member of focusedCircleId -> MAGNET PULL inside focusedCircleId!
-  //    - If user is currentUserId (and not pulled into a focused circle) -> sit at center (0, 0).
-  //    - Otherwise -> assign user to a Primary Home Circle (preferring circles that need resident nodes most,
-  //      and preferring circles shared with currentUserId) so EVERY circle has its members inside it!
   const circleResidents: Record<string, string[]> = {};
   validCircles.forEach((vc) => {
     circleResidents[vc.circle.id] = [];
   });
   const unassignedUsers: string[] = [];
+  const cloneProfiles: Profile[] = [];
 
-  // Sort users by fewest memberships first so single-circle users claim their home circle first,
-  // and multi-circle users fill in whichever circle has the fewest residents!
   const sortedProfiles = [...profiles].sort((a, b) => {
     const lenA = userCirclesMap[a.id]?.length || 0;
     const lenB = userCirclesMap[b.id]?.length || 0;
@@ -146,14 +139,35 @@ export function computeGraphLayout(
 
   sortedProfiles.forEach((p) => {
     const cIds = userCirclesMap[p.id] || [];
+    const isOtherAnon = p.is_anonymous && p.id !== currentUserId;
 
-    // Approach 3 Magnet Pull: If this user belongs to the currently tapped circle, pull them straight into it!
+    // PRIVACY CLONE NODES:
+    // If an anonymous user is in multiple circles, spawn 1 anonymous clone inside EACH circle
+    // so they appear in every circle without any cross-circle link revealing their identity!
+    if (isOtherAnon && cIds.length > 0) {
+      cIds.forEach((cid) => {
+        const cloneId = `${p.id}__anon__${cid}`;
+        cloneProfiles.push({
+          ...p,
+          id: cloneId,
+          username: 'Anonymous',
+          avatar_url: undefined,
+          avatar_color: '#475569',
+          bio: 'This user is currently browsing anonymously.',
+          status_text: '',
+          is_clone: true,
+          original_user_id: p.id,
+        });
+        circleResidents[cid].push(cloneId);
+      });
+      return;
+    }
+
     if (focusedCircleId && cIds.includes(focusedCircleId)) {
       circleResidents[focusedCircleId].push(p.id);
       return;
     }
 
-    // In default view, keep the logged-in user anchored at the center (0, 0)
     if (p.id === currentUserId) {
       return;
     }
@@ -163,9 +177,6 @@ export function computeGraphLayout(
       return;
     }
 
-    // Pick the best Primary Home Circle for this user:
-    // Prioritize circles that currently have the fewest resident nodes (guarantees no circle is left empty!),
-    // breaking ties in favor of circles shared with currentUserId.
     const bestCircleId = [...cIds].sort((cA, cB) => {
       const countA = circleResidents[cA]?.length || 0;
       const countB = circleResidents[cB]?.length || 0;
@@ -178,15 +189,12 @@ export function computeGraphLayout(
     circleResidents[bestCircleId].push(p.id);
   });
 
-  // 5. Calculate exact (x, y) coordinates for every user inside their assigned circle (or center)
   const computedCoords: Record<string, { x: number; y: number }> = {};
 
-  // Place currentUserId at (0, 0) if not magnet-pulled into a tapped circle
   if (!focusedCircleId || !(userCirclesMap[currentUserId] || []).includes(focusedCircleId)) {
     computedCoords[currentUserId] = { x: 0, y: 0 };
   }
 
-  // Place residents neatly inside each circle's ring
   validCircles.forEach((vc) => {
     const cid = vc.circle.id;
     const anchor = circleAnchors[cid];
@@ -198,7 +206,6 @@ export function computeGraphLayout(
         computedCoords[uid] = { x: anchor.x, y: anchor.y };
       } else {
         const angle = mul(idx, (2 * Math.PI) / residents.length);
-        // Slightly wider ring when all members are magnet-pulled into the focused circle
         const ringSpread = isFocused
           ? Math.min(54, Math.max(34, Math.imul(residents.length, 9)))
           : 36;
@@ -210,7 +217,6 @@ export function computeGraphLayout(
     });
   });
 
-  // Place unassigned users (0 circles) in an outer arc at bottom-right
   unassignedUsers.forEach((uid, idx) => {
     const angle = mul(idx, (2 * Math.PI) / Math.max(1, unassignedUsers.length));
     const spread = unassignedUsers.length === 1 ? 0 : 42;
@@ -220,18 +226,24 @@ export function computeGraphLayout(
     };
   });
 
-  const computedProfiles: Profile[] = profiles.map((p) => ({
+  // Exclude original profiles of other anonymous users who were replaced by per-circle clones
+  const nonClonedProfiles = profiles.filter((p) => {
+    const isOtherAnon = p.is_anonymous && p.id !== currentUserId;
+    const cIds = userCirclesMap[p.id] || [];
+    return !(isOtherAnon && cIds.length > 0);
+  });
+
+  const allRenderableProfiles = [...nonClonedProfiles, ...cloneProfiles].map((p) => ({
     ...p,
     x: computedCoords[p.id]?.x ?? p.x,
     y: computedCoords[p.id]?.y ?? p.y,
   }));
 
   const computedProfileMap: Record<string, Profile> = {};
-  computedProfiles.forEach((p) => {
+  allRenderableProfiles.forEach((p) => {
     computedProfileMap[p.id] = p;
   });
 
-  // 6. Build Compact Circle Rings around each circle's anchor and resident nodes
   const preliminaryCircles: ComputedCircle[] = validCircles.map((vc) => {
     const cid = vc.circle.id;
     const anchor = circleAnchors[cid];
@@ -264,7 +276,6 @@ export function computeGraphLayout(
     };
   });
 
-  // Stagger any concentric circles that share the exact same center (e.g., solo circles at (0,0))
   for (let i = 0; i < preliminaryCircles.length; i++) {
     let overlapCount = 0;
     for (let j = 0; j < i; j++) {
@@ -278,13 +289,12 @@ export function computeGraphLayout(
       preliminaryCircles[i].radius + Math.imul(overlapCount, 12);
   }
 
-  // 7. Generate Laser Tethers for members who are currently sitting outside a circle they belong to
-  //    (When you tap a circle, its members magnet-pull inside it, so their tethers to that circle retract!)
+  // Generate Laser Tethers (NEVER generate tethers for anonymous clones!)
   const laserTethers: LaserTether[] = [];
   preliminaryCircles.forEach((circle) => {
     circle.memberIds.forEach((uid) => {
       const user = computedProfileMap[uid];
-      if (!user) return;
+      if (!user || user.is_clone || (user.is_anonymous && user.id !== currentUserId)) return;
 
       const dx = sub(circle.center_x, user.x);
       const dy = sub(circle.center_y, user.y);
@@ -321,7 +331,7 @@ export function computeGraphLayout(
   });
 
   return {
-    computedProfiles,
+    computedProfiles: allRenderableProfiles,
     computedCircles: preliminaryCircles,
     laserTethers,
     userCircleColors,
@@ -388,8 +398,7 @@ export function computeSpotlightState(
 export function findTappedCircle(
   worldX: number,
   worldY: number,
-  computedCircles: ComputedCircle[],
-  isMacroView: boolean
+  computedCircles: ComputedCircle[]
 ): ComputedCircle | null {
   for (let i = sub(computedCircles.length, 1); i >= 0; i--) {
     const c = computedCircles[i];
@@ -408,8 +417,7 @@ export function findTappedCircle(
     const dx = sub(worldX, c.center_x);
     const dy = sub(worldY, c.center_y);
     const dist = Math.sqrt(mul(dx, dx) + mul(dy, dy));
-    const hitLimit = isMacroView ? Math.max(30, c.radius) : c.radius;
-    if (dist <= hitLimit && dist < bestCenterDist) {
+    if (dist <= c.radius && dist < bestCenterDist) {
       bestCenterDist = dist;
       bestCircle = c;
     }
